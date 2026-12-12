@@ -8,24 +8,48 @@ const uid = () => crypto.randomUUID();
 
 const demoUsername = String(process.env.DEMO_DEVELOPER_USERNAME || 'demo-admin').trim().toLowerCase();
 const demoPassword = process.env.DEMO_DEVELOPER_PASSWORD || 'ChangeThisDemoPassword123!';
+const demoOwnerUsername = String(process.env.DEMO_OWNER_USERNAME || 'demo-owner').trim().toLowerCase();
+const demoOwnerPassword = process.env.DEMO_OWNER_PASSWORD || 'ChangeThisOwnerPassword123!';
+
+// Sample data for browsing every department and trying a complete build locally.
+// These items are never seeded into a configured store.
+const demoProducts = [
+    { id: 'demo_game_1', type: 'pcgames', name: 'Neon Circuit', price: 12000, stock: 20, image: 'images/store/neon.webp', specs: { النوع: 'سباقات', المنصة: 'PC' } },
+    { id: 'demo_movie_2', type: 'movies', name: 'ما وراء المدار', price: 6500, stock: 12, image: 'images/store/space.webp', specs: { النوع: 'خيال علمي', الدقة: '4K' } },
+    { id: 'demo_ps_1', type: 'playstation', name: 'ظلّ الساموراي', price: 18000, stock: 5, image: 'images/store/ronin.webp', specs: { النوع: 'مغامرات', المنصة: 'PS5' } },
+    { id: 'demo_gpu_1', type: 'component', component_type: 'gpu', name: 'GeForce RTX 4070', price: 165000, stock: 8, image: 'images/Beast RTX 4070.png', specs: { الذاكرة: '12 GB' } },
+    { id: 'demo_movie_1', type: 'movies', name: 'Fast & Furious 9', price: 5000, stock: 25, image: 'images/Fast & Furious 9.jpg', specs: { النوع: 'أكشن', الدقة: 'Full HD' } },
+    { id: 'demo_app_1', type: 'programs', name: 'حزمة برامج التصميم', price: 22000, stock: 14, image: 'images/store/apps.webp', specs: { النظام: 'Windows' } },
+    { id: 'demo_series_1', type: 'series', name: 'شوارع لندن', price: 9000, stock: 16, image: 'images/store/series.webp', specs: { النوع: 'دراما', الحلقات: 8 } },
+    { id: 'demo_case_1', type: 'component', component_type: 'case', name: 'RGB Mid Tower', price: 30000, stock: 7, image: 'images/store/workstation.webp' },
+    { id: 'demo_game_2', type: 'pcgames', name: 'سباق الغروب', price: 14000, stock: 12, image: 'images/store/racing.webp' },
+    { id: 'demo_cpu_1', type: 'component', component_type: 'cpu', name: 'Ryzen 5 7600', price: 25000, stock: 10 },
+    { id: 'demo_cpu_2', type: 'component', component_type: 'cpu', name: 'Ryzen 7 7700', price: 36000, stock: 4 },
+    { id: 'demo_board_1', type: 'component', component_type: 'motherboard', name: 'B650 ATX', price: 32000, stock: 6 },
+    { id: 'demo_ram_1', type: 'component', component_type: 'ram', name: '16 GB DDR5', price: 16000, stock: 18 },
+    { id: 'demo_storage_1', type: 'component', component_type: 'storage', name: 'SSD NVMe 1 TB', price: 19500, stock: 14 },
+    { id: 'demo_psu_1', type: 'component', component_type: 'psu', name: '750W Gold', price: 24500, stock: 10 }
+];
 
 const store = {
-    products: [
-        { id: 'demo_movie_1', type: 'movies', name: 'فيلم تجريبي مرخّص', price: 5000, brand: 'Demo', image: 'images/Fast & Furious 9.jpg', description: 'بيانات عرض محلية فقط.', specs: {}, stock: 25, created_at: now(), updated_at: now() },
-        { id: 'demo_game_1', type: 'pcgames', name: 'لعبة تجريبية مرخّصة', price: 12000, brand: 'Demo', image: 'images/games.png', description: 'بيانات عرض محلية فقط.', specs: {}, stock: 20, created_at: now(), updated_at: now() },
-        { id: 'demo_cpu_1', type: 'component', component_type: 'cpu', name: 'Demo CPU', price: 25000, brand: 'Demo', image: '', description: 'قطعة تجميع تجريبية.', specs: {}, stock: 10, created_at: now(), updated_at: now() }
-    ],
+    products: demoProducts.map((product, index) => ({
+        brand: 'Demo', image: '', specs: {}, description: 'بيانات عرض محلية فقط.',
+        created_at: new Date(Date.now() - index * 3600000).toISOString(), updated_at: now(), ...product
+    })),
     settings: {
-        name: 'Dar3a Store', tagline: 'أفلام • مسلسلات • برامج • ألعاب', currency: 'ج.س',
+        name: 'Dar3a Store', tagline: 'ألعاب، أفلام، مسلسلات، برامج وتجميعات كمبيوتر.', currency: 'ج.س',
         phone: '0922265656', whatsapp: '249922265656', address: 'السودان - أمدرمان',
-        hours: 'يومياً 10 ص - 10 م', website: '', primaryColor: '#e63946', secondaryColor: '#ff6b6b',
+        hours: 'يومياً 10 ص - 10 م', website: '', primaryColor: '#ef2d41', secondaryColor: '#ff6b6b',
         logoIcon: 'fa-shield-halved', mainLogo: '', favicon: '', bgAnimation: 'particles',
         developerName: 'Dar3a Developer', developerUrl: 'developer.html', copyright: '© 2026 Dar3a Store', chatbotUrl: 'chat-bot.html'
     },
     coupons: [{ code: 'DAR3A10', type: 'percent', discount: 10, min_order: 0, active: true, created_at: now() }],
     orders: [],
     subscribers: [],
-    users: [{ id: uid(), username: demoUsername, display_name: 'مطور العرض', role: 'developer', password_hash: bcrypt.hashSync(demoPassword, 12), is_active: true, created_at: now(), updated_at: now(), last_login_at: null }],
+    users: [
+        { id: uid(), username: demoUsername, display_name: 'مطور العرض', role: 'developer', password_hash: bcrypt.hashSync(demoPassword, 12), is_active: true, created_at: now(), updated_at: now(), last_login_at: null },
+        { id: uid(), username: demoOwnerUsername, display_name: 'مالك المتجر (عرض)', role: 'admin', password_hash: bcrypt.hashSync(demoOwnerPassword, 12), is_active: true, created_at: now(), updated_at: now(), last_login_at: null }
+    ],
     webauthnCredentials: [],
     subscriptions: [],
     events: []

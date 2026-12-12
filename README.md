@@ -36,10 +36,12 @@ ALLOW_DEMO_MODE=true \
 ADMIN_JWT_SECRET="ضع-سراً-عشوائياً-بطول-32-حرفاً-على-الأقل" \
 DEMO_DEVELOPER_USERNAME=demo-admin \
 DEMO_DEVELOPER_PASSWORD="ChangeThisDemoPassword123!" \
+DEMO_OWNER_USERNAME=demo-owner \
+DEMO_OWNER_PASSWORD="ChangeThisOwnerPassword123!" \
 npm start
 ```
 
-افتح `http://localhost:3000`. لإعداد الجهاز في `/developer.html` استخدم اسم العرض `demo-admin` وقيمة `DEMO_ENROLLMENT_CODE` خلال عشر دقائق. حساب العرض صالح **محلياً فقط** عند تفعيل وضع العرض صراحةً.
+افتح `http://localhost:3000`. لإعداد الجهاز في `/developer.html` استخدم اسم العرض `demo-admin` وقيمة `DEMO_ENROLLMENT_CODE` خلال عشر دقائق. لدخول لوحة `/admin.html` بكلمة مرور استخدم حساب العرض `demo-owner` (دور Admin) لأن مسار كلمة المرور مخصص للمالك ولا يقبل حساب المطور. حسابا العرض صالحان **محلياً فقط** عند تفعيل وضع العرض صراحةً.
 
 ## إعداد الإنتاج
 
@@ -161,7 +163,7 @@ Content-Type: application/json
 
 ```bash
 npm run check     # فحص صياغة JavaScript
-npm test          # صلاحيات API، تسجيل الدخول، سعر الطلب، والاشتراكات
+npm test          # صلاحيات API، تسجيل الدخول، سعر الطلب، الاشتراكات، ومنطق المتجر (بحث/تصفية/سلة)
 npm audit --omit=dev --audit-level=high
 ```
 
