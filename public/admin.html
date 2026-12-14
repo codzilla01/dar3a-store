@@ -9,13 +9,13 @@
     <meta name="theme-color" content="#0f172a">
     <link rel="icon" type="image/png" href="images/logo.png">
     <link rel="apple-touch-icon" href="images/logo.png">
-    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
-    <link href="https://fonts.googleapis.com/css2?family=Tajawal:wght@400;500;700;800;900&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="assets/fonts.css">
+    <link rel="stylesheet" href="assets/fa.css">
     
     <style>
         :root {
             --primary: #e63946; --primary-dark: #c92a37; --primary-light: #ff4757;
-            --transition: 0.3s cubic-bezier(0.4, 0, 0.2, 1); --font: 'Tajawal', sans-serif;
+            --transition: 0.3s cubic-bezier(0.4, 0, 0.2, 1); --font: Alexandria, 'Tajawal', system-ui, sans-serif;
             --success: #22c55e; --warning: #f59e0b; --error: #ef4444;
         }
         * { margin: 0; padding: 0; box-sizing: border-box; }
@@ -39,10 +39,20 @@
             border-radius: 24px; padding: 40px 32px; text-align: center; max-width: 420px; width: 90%;
             box-shadow: 0 25px 80px rgba(0,0,0,0.5); animation: loginIn 0.6s ease;
         }
+        @media (max-width: 480px) { .login-card { padding: 30px 20px; } }
+        .login-alt-link { margin-top: 14px; font-size: .82rem; }
+        .login-alt-link a { color: #93c5fd; font-weight: 600; text-decoration: none; }
+        .login-alt-link a:hover { color: #bfdbfe; text-decoration: underline; }
+        #login-form .btn-outline { color: #f1f5f9; border-color: rgba(255,255,255,.24); background: rgba(255,255,255,.04); }
+        #login-form .btn-outline:hover:not(:disabled) { border-color: var(--primary); color: #fff; background: rgba(230,57,70,.16); }
+        .login-card h2 { font-size: 1.45rem; font-weight: 800; }
+        .login-card #login-subtitle { color: #94a3b8; font-size: .9rem; margin-top: 6px; }
+        @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation-duration: .01ms !important; transition-duration: .01ms !important; } }
         @keyframes loginIn { from{opacity:0;transform:translateY(40px) scale(0.9)} to{opacity:1;transform:translateY(0) scale(1)} }
         .login-logo { width: 80px; height: 80px; background: linear-gradient(135deg, #e63946, #ff6b6b); border-radius: 20px; display: inline-flex; align-items: center; justify-content: center; font-size: 2.2rem; color: #fff; margin-bottom: 20px; }
         
-        .telegram-btn { display: flex; align-items: center; justify-content: center; gap: 12px; width: 100%; padding: 16px; border: none; border-radius: 12px; background: linear-gradient(135deg, #0088cc, #00b4d8); cursor: pointer; font-weight: 700; color: #fff; transition: all 0.3s; }
+        .telegram-btn { display: flex; align-items: center; justify-content: center; gap: 10px; width: 100%; padding: 15px 18px; border: none; border-radius: 12px; background: linear-gradient(135deg, #c92a37, #e63946); cursor: pointer; font-weight: 700; color: #fff; font-family: inherit; font-size: .92rem; transition: transform .18s, box-shadow .18s; box-shadow: 0 10px 26px rgba(230,57,70,.28); }
+        .telegram-btn:hover:not(:disabled) { transform: translateY(-1px); box-shadow: 0 12px 30px rgba(230,57,70,.38); }
         .telegram-btn:disabled { opacity: 0.5; cursor: not-allowed; }
         .auth-step { display: none; } .auth-step.active { display: block; }
         .otp-input-group { display: flex; gap: 10px; justify-content: center; margin: 24px 0; }
@@ -73,7 +83,13 @@
         .parent-link { position: relative; }
         
         .badge-nav { position: absolute; left: 12px; background: #22c55e; color: #fff; font-size: 0.65rem; padding: 2px 8px; border-radius: 20px; font-weight: 700; }
-        .user-info { display: flex; align-items: center; gap: 12px; padding: 16px; margin: 12px; background: rgba(255,255,255,0.05); border-radius: 14px; }
+        .user-info { display: flex; align-items: center; flex-wrap: wrap; gap: 10px 12px; padding: 14px; margin: 12px; background: rgba(255,255,255,0.05); border-radius: 14px; }
+        .user-info > div { min-width: 0; line-height: 1.45; }
+        .user-info .logout-btn { margin-inline-start: auto; white-space: nowrap; }
+        .user-meta { flex: 1 1 96px; }
+        .user-meta-name { font-weight: 700; font-size: .9rem; }
+        .user-meta small { color: #94a3b8; font-size: .72rem; }
+        .user-avatar { flex: none; }
         .user-avatar { width: 42px; height: 42px; border-radius: 50%; background: linear-gradient(135deg, #e63946, #ff6b6b); display: flex; align-items: center; justify-content: center; color: #fff; }
         .logout-btn { background: rgba(239,68,68,0.15); border: 1px solid rgba(239,68,68,0.3); color: #fca5a5; cursor: pointer; padding: 8px 12px; border-radius: 8px; font-size: 0.75rem; transition: all 0.3s; }
         .logout-btn:hover { background: rgba(239,68,68,0.3); color: #fff; }
@@ -90,7 +106,7 @@
         .stat-card::before { content: ''; position: absolute; top: 0; right: 0; width: 4px; height: 100%; background: linear-gradient(180deg, var(--primary), #ff6b6b); }
         .stat-number { font-size: 1.8rem; font-weight: 900; background: linear-gradient(135deg, #e63946, #ff6b6b); -webkit-background-clip: text; -webkit-text-fill-color: transparent; background-clip: text; }
         .stat-label { color: #94a3b8; font-size: 0.78rem; }
-        .stat-icon { font-size: 1.6rem; margin-bottom: 10px; }
+        .stat-icon { display: inline-flex; align-items: center; justify-content: center; width: 40px; height: 40px; border-radius: 12px; margin-bottom: 10px; font-size: 1.05rem; color: #fff; background: rgba(230,57,70,.18); border: 1px solid rgba(230,57,70,.3); }
 
         .btn { padding: 10px 22px; border: none; border-radius: 10px; cursor: pointer; font-weight: 700; font-size: 0.85rem; transition: all 0.3s; display: inline-flex; align-items: center; gap: 8px; font-family: inherit; }
         .btn-primary { background: linear-gradient(135deg, #e63946, #ff6b6b); color: #fff; }
@@ -180,7 +196,7 @@
                 <button class="telegram-btn" id="login-submit" type="submit"><i class="fas fa-right-to-bracket"></i> دخول المالك بكلمة المرور</button>
                 <button class="btn btn-outline" id="biometric-login-btn" type="button" style="width:100%;justify-content:center;margin-top:10px;"><i class="fas fa-fingerprint"></i> دخول المطور ببصمة الجهاز</button>
                 <p id="biometric-login-help" style="color:#94a3b8;font-size:.75rem;margin:10px 0 0;">للمطور فقط: أدخل اسم المستخدم أعلاه ثم استخدم بصمة الجهاز أو Face ID أو Windows Hello أو PIN.</p>
-                <p style="font-size:.8rem"><a href="/developer.html">إعداد أول جهاز للمطور</a></p>
+                <p class="login-alt-link"><a href="/developer.html">إعداد أول جهاز للمطور</a></p>
                 <div id="login-error" class="error-text" role="alert"></div>
             </form>
             <p style="font-size:.72rem;color:#94a3b8;margin-top:16px;">تُحفظ الجلسة في Cookie آمن ولا تُخزّن كلمة المرور في المتصفح.</p>
@@ -205,7 +221,7 @@
             </div>
             <div class="user-info" id="user-info-sidebar" style="display:none;">
                 <div class="user-avatar"><i class="fas fa-user-cog"></i></div>
-                <div style="flex:1;"><div style="font-weight:700;">مدير النظام</div></div>
+                <div class="user-meta"><div class="user-meta-name">مدير النظام</div></div>
                 <button class="logout-btn" id="logout-btn"><i class="fas fa-sign-out-alt"></i> خروج</button>
             </div>
             <nav class="sidebar-nav">
@@ -942,10 +958,10 @@
             const tpcgames = products.filter(p => p.type==='pcgames').length;
             const tps = products.filter(p => p.type==='playstation').length;
             document.getElementById('dashboard-stats').innerHTML = `
-                <div class="stat-card"><div class="stat-icon">📺</div><div class="stat-number">${ts}</div><div class="stat-label">مسلسلات</div></div>
-                <div class="stat-card"><div class="stat-icon">🎬</div><div class="stat-number">${tm}</div><div class="stat-label">أفلام</div></div>
-                <div class="stat-card"><div class="stat-icon">💻</div><div class="stat-number">${tp}</div><div class="stat-label">برامج</div></div>
-                <div class="stat-card"><div class="stat-icon">🔧</div><div class="stat-number">${tc}</div><div class="stat-label">قطع PC</div></div>
+                <div class="stat-card"><div class="stat-icon"><i class="fas fa-tv"></i></div><div class="stat-number">${ts}</div><div class="stat-label">مسلسلات</div></div>
+                <div class="stat-card"><div class="stat-icon"><i class="fas fa-film"></i></div><div class="stat-number">${tm}</div><div class="stat-label">أفلام</div></div>
+                <div class="stat-card"><div class="stat-icon"><i class="fas fa-desktop"></i></div><div class="stat-number">${tp}</div><div class="stat-label">برامج</div></div>
+                <div class="stat-card"><div class="stat-icon"><i class="fas fa-microchip"></i></div><div class="stat-number">${tc}</div><div class="stat-label">قطع PC</div></div>
                 <div class="stat-card"><div class="stat-icon">🖥️</div><div class="stat-number">${tpcgames}</div><div class="stat-label">ألعاب PC</div></div>
                 <div class="stat-card"><div class="stat-icon">🎮</div><div class="stat-number">${tps}</div><div class="stat-label">ألعاب بلايستيشن</div></div>
                 <div class="stat-card"><div class="stat-icon">📧</div><div class="stat-number">${subscribers.length}</div><div class="stat-label">مشتركين</div></div>`;
@@ -961,7 +977,7 @@
             }
             tbody.innerHTML = filtered.map(p => `
                 <tr>
-                    <td><img src="${p.image || 'https://via.placeholder.com/48'}" class="product-thumb" onerror="this.src='https://via.placeholder.com/48'"></td>
+                    <td><img src="${escapeHtml(p.image || 'images/logo.png')}" class="product-thumb" alt="" loading="lazy" data-fallback-image></td>
                     <td>${escapeHtml(p.name)}</td>
                     <td><span class="badge ${getBadgeClass(p.type)}">${getTypeLabel(p.type)}</span></td>
                     <td>${escapeHtml(p.brand || '-')}</td>
@@ -1030,7 +1046,7 @@
             }
             tbody.innerHTML = items.map(p => `
                 <tr>
-                    <td><img src="${p.image || 'https://via.placeholder.com/48'}" class="product-thumb" onerror="this.src='https://via.placeholder.com/48'"></td>
+                    <td><img src="${escapeHtml(p.image || 'images/logo.png')}" class="product-thumb" alt="" loading="lazy" data-fallback-image></td>
                     <td>${escapeHtml(p.name)}</td>
                     <td>${formatPrice(p.price)}</td>
                     <td><span style="color:${(p.stock || 0) < 5 ? '#ef4444' : '#22c55e'};font-weight:700;">${p.stock || 0}</span></td>
@@ -1174,8 +1190,9 @@
             r.innerHTML = `
                 <input type="text" class="form-control" placeholder="اسم المواصفة" value="${escapeHtml(key)}" style="flex:1;">
                 <input type="text" class="form-control" placeholder="القيمة" value="${escapeHtml(value)}" style="flex:1;">
-                <button type="button" class="btn btn-danger btn-xs" onclick="this.parentElement.remove()">×</button>
+                <button type="button" class="btn btn-danger btn-xs" data-remove-spec aria-label="حذف هذه المواصفة">×</button>
             `;
+            r.querySelector('[data-remove-spec]').addEventListener('click', () => r.remove());
             c.appendChild(r);
         }
         
@@ -1269,6 +1286,14 @@
             document.getElementById('products-count').textContent = products.length;
         }
 
+        // Product thumbnails are customer supplied; fall back to the logo without inline handlers (CSP blocks them).
+        document.addEventListener('error', event => {
+            const image = event.target;
+            if (!(image instanceof HTMLImageElement) || !image.matches('[data-fallback-image]') || image.dataset.fallbackApplied) return;
+            image.dataset.fallbackApplied = 'true';
+            image.src = 'images/logo.png';
+        }, true);
+
         // ==================== SECURE USERNAME/PASSWORD LOGIN ====================
         let currentUser = null;
 
@@ -1293,7 +1318,7 @@
                 applyRoleAccess();
                 document.getElementById('login-overlay').classList.add('hidden');
                 document.getElementById('user-info-sidebar').style.display = 'flex';
-                const info = document.querySelector('#user-info-sidebar div[style*="flex:1"]');
+                const info = document.querySelector('#user-info-sidebar .user-meta');
                 if (info) info.innerHTML = `<div style="font-weight:700;">${escapeHtml(currentUser.display_name || currentUser.username)}</div><small style="color:#94a3b8;">${currentUser.role === 'developer' ? 'Developer — صلاحيات كاملة' : 'Admin — إدارة المتجر'}</small>`;
                 return true;
             } catch (error) {
@@ -1312,7 +1337,7 @@
             document.getElementById('login-password').value = '';
             document.getElementById('login-overlay').classList.add('hidden');
             document.getElementById('user-info-sidebar').style.display = 'flex';
-            const info = document.querySelector('#user-info-sidebar div[style*="flex:1"]');
+            const info = document.querySelector('#user-info-sidebar .user-meta');
             if (info) info.innerHTML = `<div style="font-weight:700;">${escapeHtml(currentUser.display_name || currentUser.username)}</div><small style="color:#94a3b8;">${currentUser.role === 'developer' ? 'Developer — صلاحيات كاملة' : 'Admin — إدارة المتجر'}</small>`;
             await loadSettingsFromServer();
             await refreshAll();

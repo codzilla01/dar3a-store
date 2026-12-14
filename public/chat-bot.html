@@ -9,267 +9,68 @@
     <meta name="theme-color" content="#0a0e17">
     <link rel="icon" type="image/png" href="images/logo.png">
     <link rel="apple-touch-icon" href="images/logo.png">
-    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
-    <link href="https://fonts.googleapis.com/css2?family=Tajawal:wght@400;500;700;800;900&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="assets/fonts.css">
+    <link rel="stylesheet" href="chat-bot.css">
+    <script>
+        // Same stored theme as the storefront so moving between pages never flashes.
+        try {
+            const theme = localStorage.getItem('dar3a_theme');
+            if (theme === 'light') document.documentElement.dataset.theme = 'light';
+        } catch (e) { /* Storage can be blocked; the dark theme is the default. */ }
+    </script>
     <style>
-        :root {
-            --primary: #e63946;
-            --primary-light: #ff4757;
-            --dark: #1a1a2e;
-            --bg: #f8fafc;
-            --card: #ffffff;
-            --text: #1e293b;
-            --muted: #64748b;
-            --border: #e2e8f0;
-            --radius: 20px;
-            --shadow: 0 20px 60px rgba(0,0,0,0.3);
-            --gold: #f59e0b;
-        }
-        * { margin: 0; padding: 0; box-sizing: border-box; }
-        body {
-            font-family: 'Tajawal', sans-serif;
-            background: linear-gradient(135deg, #0f172a 0%, #1e293b 50%, #0f172a 100%);
-            min-height: 100vh;
-            display: flex;
-            align-items: center;
-            justify-content: center;
-            padding: 20px;
-        }
-        .chat-container {
-            width: 100%;
-            max-width: 850px;
-            height: 92vh;
-            max-height: 800px;
-            background: var(--card);
-            border-radius: var(--radius);
-            box-shadow: var(--shadow);
-            display: flex;
-            flex-direction: column;
-            overflow: hidden;
-            border: 1px solid rgba(255,255,255,0.1);
-        }
-        
-        .chat-header {
-            background: linear-gradient(135deg, #1a1a2e 0%, #16213e 100%);
-            color: #fff;
-            padding: 14px 20px;
-            display: flex;
-            align-items: center;
-            justify-content: space-between;
-            gap: 12px;
-            flex-wrap: wrap;
-        }
-        .chat-header .brand { display: flex; align-items: center; gap: 10px; text-decoration: none; color: #fff; }
-        .chat-header .brand-icon {
-            width: 42px; height: 42px;
-            background: var(--primary);
-            border-radius: 12px;
-            display: flex; align-items: center; justify-content: center;
-            font-size: 1.2rem;
-            box-shadow: 0 4px 15px rgba(230,57,70,0.3);
-            animation: pulse 2s infinite;
-        }
-        @keyframes pulse {
-            0%,100% { box-shadow: 0 4px 15px rgba(230,57,70,0.3); }
-            50% { box-shadow: 0 4px 25px rgba(230,57,70,0.6); }
-        }
-        .chat-header .brand-text h3 { margin: 0; font-size: 1rem; font-weight: 800; }
-        .chat-header .brand-text p { margin: 0; font-size: 0.7rem; opacity: 0.7; }
-        .chat-header .status { display: flex; align-items: center; gap: 6px; font-size: 0.7rem; opacity: 0.8; }
-        .status-dot { width: 8px; height: 8px; border-radius: 50%; background: #22c55e; animation: statusPulse 2s infinite; }
-        @keyframes statusPulse { 0%,100% { opacity: 1; } 50% { opacity: 0.5; } }
-        
-        .user-level-badge {
-            display: flex; align-items: center; gap: 6px;
-            background: rgba(255,255,255,0.1); padding: 6px 12px;
-            border-radius: 20px; font-size: 0.75rem; font-weight: 700;
-        }
-        .level-bar { width: 60px; height: 4px; background: rgba(255,255,255,0.2); border-radius: 2px; overflow: hidden; }
-        .level-bar-fill { height: 100%; background: linear-gradient(90deg, #22c55e, #f59e0b, #e63946); transition: width 0.5s ease; border-radius: 2px; }
-        
-        .chat-header .actions { display: flex; gap: 6px; }
-        .chat-header .actions button {
-            width: 34px; height: 34px; border-radius: 50%;
-            background: rgba(255,255,255,0.1); border: none; color: #fff;
-            cursor: pointer; display: flex; align-items: center; justify-content: center;
-            font-size: 0.85rem; transition: 0.2s;
-        }
-        .chat-header .actions button:hover { background: var(--primary); transform: scale(1.1); }
-        
-        .stats-bar {
-            display: flex; gap: 6px; padding: 8px 14px;
-            background: #fff; border-bottom: 1px solid var(--border);
-            font-size: 0.68rem; color: var(--muted); overflow-x: auto; flex-wrap: wrap;
-        }
-        .stat-item {
-            display: flex; align-items: center; gap: 4px;
-            white-space: nowrap; padding: 4px 10px;
-            background: #f8fafc; border-radius: 15px; cursor: pointer; transition: 0.2s;
-        }
-        .stat-item:hover { background: #e2e8f0; }
-        .stat-item i { color: var(--primary); }
-        .stat-item .count { font-weight: 700; color: var(--text); }
-        
-        .chat-body {
-            flex: 1; overflow-y: auto; padding: 16px;
-            background: linear-gradient(180deg, #f8fafc 0%, #f1f5f9 100%);
-            display: flex; flex-direction: column; gap: 12px;
-        }
-        .chat-body::-webkit-scrollbar { width: 5px; }
-        .chat-body::-webkit-scrollbar-thumb { background: linear-gradient(180deg, var(--primary), var(--primary-light)); border-radius: 10px; }
-        
-        .msg {
-            max-width: 85%; padding: 12px 16px; border-radius: 18px;
-            font-size: 0.88rem; line-height: 1.7;
-            animation: msgIn 0.3s ease; word-wrap: break-word; position: relative;
-        }
-        @keyframes msgIn { from { opacity: 0; transform: translateY(15px); } to { opacity: 1; transform: translateY(0); } }
-        .msg.bot {
-            background: #fff; align-self: flex-start;
-            border-bottom-right-radius: 4px; color: #1e293b;
-            border: 1px solid #e2e8f0; box-shadow: 0 2px 8px rgba(0,0,0,0.05);
-        }
-        .msg.user {
-            background: linear-gradient(135deg, var(--primary), var(--primary-light));
-            color: #fff; align-self: flex-end;
-            border-bottom-left-radius: 4px; box-shadow: 0 4px 12px rgba(230,57,70,0.3);
-        }
-        .msg .highlight { color: var(--primary); font-weight: 700; background: rgba(230,57,70,0.1); padding: 1px 6px; border-radius: 4px; }
-        .msg .price-tag { display: inline-block; background: rgba(34,197,94,0.1); color: #16a34a; padding: 2px 8px; border-radius: 12px; font-weight: 700; font-size: 0.85rem; }
-        .msg .category-tag { display: inline-block; padding: 2px 8px; border-radius: 12px; font-size: 0.7rem; font-weight: 700; margin: 2px; }
-        .tag-movies { background: rgba(59,130,246,0.1); color: #3b82f6; }
-        .tag-series { background: rgba(139,92,246,0.1); color: #8b5cf6; }
-        .tag-programs { background: rgba(245,158,11,0.1); color: #f59e0b; }
-        .tag-component { background: rgba(34,197,94,0.1); color: #16a34a; }
-        
-        .sentiment-indicator { display: inline-block; font-size: 0.7rem; padding: 2px 6px; border-radius: 10px; margin-top: 4px; }
-        .sentiment-positive { background: rgba(34,197,94,0.1); color: #16a34a; }
-        .sentiment-negative { background: rgba(239,68,68,0.1); color: #dc2626; }
-        .sentiment-neutral { background: rgba(148,163,184,0.1); color: #64748b; }
-        
-        .xp-toast {
-            position: fixed; top: 20px; left: 50%; transform: translateX(-50%);
-            background: linear-gradient(135deg, #f59e0b, #e63946); color: #fff;
-            padding: 8px 20px; border-radius: 25px; font-size: 0.8rem; font-weight: 700;
-            z-index: 9999; animation: xpSlideDown 0.5s ease, xpSlideUp 0.5s ease 2s forwards;
-            box-shadow: 0 8px 25px rgba(245,158,11,0.4);
-        }
-        @keyframes xpSlideDown { from { opacity: 0; transform: translateX(-50%) translateY(-30px); } to { opacity: 1; transform: translateX(-50%) translateY(0); } }
-        @keyframes xpSlideUp { from { opacity: 1; transform: translateX(-50%) translateY(0); } to { opacity: 0; transform: translateX(-50%) translateY(-30px); } }
-        
-        .typing { display: flex; gap: 4px; padding: 12px 16px; background: #fff; border-radius: 18px; align-self: flex-start; border: 1px solid #e2e8f0; }
-        .typing span { width: 8px; height: 8px; background: #94a3b8; border-radius: 50%; animation: dot 1.4s infinite; }
-        .typing span:nth-child(2) { animation-delay: 0.2s; }
-        .typing span:nth-child(3) { animation-delay: 0.4s; }
-        @keyframes dot { 0%,60%,100% { opacity: 0.2; transform: scale(0.8); } 30% { opacity: 1; transform: scale(1.2); } }
-        
-        .quick-chips { display: flex; flex-wrap: wrap; gap: 8px; padding: 8px 0; }
-        .quick-chip {
-            background: #fff; border: 2px solid var(--primary); color: var(--primary);
-            padding: 8px 16px; border-radius: 25px; font-size: 0.8rem;
-            cursor: pointer; font-weight: 600; transition: all 0.3s;
-            font-family: 'Tajawal', sans-serif; white-space: nowrap;
-            display: flex; align-items: center; gap: 6px;
-        }
-        .quick-chip:hover { background: var(--primary); color: #fff; transform: translateY(-2px); box-shadow: 0 4px 12px rgba(230,57,70,0.3); }
-        .quick-chip:active { transform: scale(0.95); }
-        
-        .recommendation-card {
-            background: linear-gradient(135deg, #fff, #fef2f2); border: 2px solid var(--primary);
-            border-radius: 16px; padding: 16px; margin: 8px 0; animation: recGlow 2s infinite;
-        }
-        @keyframes recGlow { 0%,100% { box-shadow: 0 0 0 0 rgba(230,57,70,0.2); } 50% { box-shadow: 0 0 0 10px rgba(230,57,70,0); } }
-        .rec-badge { display: inline-block; background: linear-gradient(135deg, var(--primary), var(--primary-light)); color: #fff; padding: 4px 12px; border-radius: 15px; font-size: 0.7rem; font-weight: 700; margin-bottom: 8px; }
-        
-        .product-card-mini {
-            background: #fff; border: 1px solid var(--border); border-radius: 12px;
-            padding: 12px; margin: 4px 0; display: flex; align-items: center;
-            gap: 10px; transition: 0.2s; cursor: pointer;
-        }
-        .product-card-mini:hover { border-color: var(--primary); box-shadow: 0 4px 12px rgba(0,0,0,0.1); }
-        .product-card-mini img { width: 50px; height: 50px; border-radius: 8px; object-fit: cover; }
-        .product-card-mini .info { flex: 1; }
-        .product-card-mini .name { font-weight: 700; font-size: 0.85rem; }
-        .product-card-mini .price { color: var(--primary); font-weight: 700; }
-        
-        .chat-input-area { display: flex; gap: 10px; padding: 14px 16px; border-top: 1px solid var(--border); background: #fff; }
-        .chat-input-area input {
-            flex: 1; padding: 12px 18px; border: 2px solid var(--border);
-            border-radius: 30px; font-size: 0.9rem; font-family: 'Tajawal', sans-serif;
-            outline: none; transition: 0.3s; background: #f8fafc;
-        }
-        .chat-input-area input:focus { border-color: var(--primary); box-shadow: 0 0 0 4px rgba(230,57,70,0.1); background: #fff; }
-        .chat-input-area button {
-            width: 48px; height: 48px; border-radius: 50%;
-            background: linear-gradient(135deg, var(--primary), var(--primary-light));
-            border: none; color: #fff; cursor: pointer; font-size: 1.1rem;
-            transition: all 0.3s; display: flex; align-items: center; justify-content: center;
-            box-shadow: 0 4px 12px rgba(230,57,70,0.3);
-        }
-        .chat-input-area button:hover { transform: scale(1.05) rotate(5deg); box-shadow: 0 6px 20px rgba(230,57,70,0.4); }
-        .chat-input-area button:active { transform: scale(0.95); }
-        .chat-input-area button:disabled { opacity: 0.5; cursor: not-allowed; transform: none; }
-        
-        .chat-footer { text-align: center; padding: 10px; font-size: 0.72rem; color: var(--muted); background: #f1f5f9; border-top: 1px solid var(--border); }
-        .chat-footer a { color: var(--primary); text-decoration: none; font-weight: 600; transition: 0.2s; }
-        .chat-footer a:hover { color: var(--primary-light); }
-        
-        @media (max-width: 600px) {
-            .chat-container { height: 100vh; max-height: 100vh; border-radius: 0; }
-            .chat-body { padding: 12px; }
-            .msg { font-size: 0.82rem; max-width: 90%; padding: 10px 12px; }
-            .chat-input-area { padding: 10px 12px; }
-            .quick-chip { padding: 6px 12px; font-size: 0.72rem; }
-            .user-level-badge { display: none; }
-        }
+        .chat-skip-link:focus { position: fixed; top: 10px; z-index: 10; background: var(--surface); padding: 10px 16px; border-radius: 8px; }
     </style>
 </head>
 <body>
-    <div class="chat-container">
-        <div class="chat-header">
-            <a href="index.html" class="brand">
-                <div class="brand-icon"><i class="fas fa-robot"></i></div>
-                <div class="brand-text">
-                    <h3>Dar3a Store</h3>
-                    <p>سوداني أصلي 🇸🇩</p>
+    <a class="sr-only chat-skip-link" href="#chatBody">تخطَّ إلى المحادثة</a>
+    <main class="chat-room">
+        <div class="chat-container">
+            <header class="chat-header">
+                <a href="index.html" class="brand" aria-label="دارعة ستور — العودة للمتجر">
+                    <span class="brand-icon"><svg class="icon i-message-circle-more" aria-hidden="true"><use href="assets/icons.svg#message-circle-more"/></svg></span>
+                    <span class="brand-text">
+                        <h1>المساعد الذكي</h1>
+                        <small><span class="status-dot" aria-hidden="true"></span> متصل الآن</small>
+                    </span>
+                </a>
+                <div class="user-level-badge" title="نقاط تجربتك داخل المحادثة">
+                    <span id="levelIcon" aria-hidden="true">🟢</span>
+                    <span id="levelText">مستوى 1</span>
+                    <span class="level-bar" aria-hidden="true"><span class="level-bar-fill" id="levelBarFill"></span></span>
+                    <span id="xpText" dir="ltr">0/100 XP</span>
                 </div>
-            </a>
-            <div class="user-level-badge" id="userLevelBadge">
-                <span id="levelIcon">🟢</span>
-                <span id="levelText">مستوى 1</span>
-                <div class="level-bar"><div class="level-bar-fill" id="levelBarFill" style="width:0%"></div></div>
-                <span id="xpText">0 XP</span>
+                <div class="actions">
+                    <button id="voiceBtn" type="button" aria-label="بحث صوتي"><svg class="icon i-mic" aria-hidden="true"><use href="assets/icons.svg#mic"/></svg></button>
+                    <button id="recommendBtn" type="button" aria-label="اقترح لي منتجات"><svg class="icon i-sparkles" aria-hidden="true"><use href="assets/icons.svg#sparkles"/></svg></button>
+                    <button id="refreshChatBtn" type="button" aria-label="محادثة جديدة"><svg class="icon i-rotate-cw" aria-hidden="true"><use href="assets/icons.svg#rotate-cw"/></svg></button>
+                    <a href="index.html" class="leave-store" title="العودة للمتجر" aria-label="العودة للمتجر"><svg class="icon i-store" aria-hidden="true"><use href="assets/icons.svg#store"/></svg></a>
+                </div>
+            </header>
+
+            <div class="stats-bar" id="statsBar" tabindex="0" aria-label="ملخص المتجر">
+                <span class="stat-item"><svg class="icon i-boxes" aria-hidden="true"><use href="assets/icons.svg#boxes"/></svg><strong id="totalProducts">0</strong> منتج</span>
+                <span class="stat-item"><svg class="icon i-film" aria-hidden="true"><use href="assets/icons.svg#film"/></svg><strong id="moviesCount">0</strong> أفلام</span>
+                <span class="stat-item"><svg class="icon i-tv" aria-hidden="true"><use href="assets/icons.svg#tv"/></svg><strong id="seriesCount">0</strong> مسلسلات</span>
+                <span class="stat-item"><svg class="icon i-box" aria-hidden="true"><use href="assets/icons.svg#box"/></svg><strong id="programsCount">0</strong> برامج</span>
+                <span class="stat-item" id="popularQueryStat" hidden><svg class="icon i-flame" aria-hidden="true"><use href="assets/icons.svg#flame"/></svg><span id="popularQuery"></span></span>
             </div>
-            <div class="status"><span class="status-dot"></span><span>متصل</span></div>
-            <div class="actions">
-                <button id="voiceBtn" title="بحث صوتي"><i class="fas fa-microphone"></i></button>
-                <button id="recommendBtn" title="توصية"><i class="fas fa-magic"></i></button>
-                <button id="refreshChatBtn" title="تحديث"><i class="fas fa-sync-alt"></i></button>
-                <a href="index.html" title="المتجر" style="width:34px;height:34px;border-radius:50%;background:rgba(255,255,255,0.1);display:flex;align-items:center;justify-content:center;color:#fff;text-decoration:none;font-size:0.85rem;"><i class="fas fa-home"></i></a>
+
+            <div class="chat-body" id="chatBody" tabindex="-1" aria-live="polite" aria-relevant="additions" aria-label="المحادثة"></div>
+
+            <div class="chat-input-area">
+                <label class="sr-only" for="chatInput">اكتب رسالتك للمساعد</label>
+                <input type="text" id="chatInput" placeholder="اسألني باللهجة السودانية… مثال: أسعار الأفلام كم؟" autocomplete="off" enterkeyhint="send">
+                <button id="sendBtn" type="button" aria-label="إرسال"><svg class="icon i-send" aria-hidden="true"><use href="assets/icons.svg#send"/></svg></button>
+            </div>
+
+            <div class="chat-footer">
+                <span>واتساب: <a href="https://wa.me/249922265656" id="whatsapp-link" dir="ltr">0922265656</a></span>
+                <span>السودان — أم درمان</span>
+                <a href="index.html">العودة للمتجر</a>
             </div>
         </div>
-
-        <div class="stats-bar" id="statsBar">
-            <span class="stat-item"><i class="fas fa-box"></i> <span class="count" id="totalProducts">0</span> حاجة</span>
-            <span class="stat-item"><i class="fas fa-film"></i> <span class="count" id="moviesCount">0</span> أفلام</span>
-            <span class="stat-item"><i class="fas fa-tv"></i> <span class="count" id="seriesCount">0</span> مسلسلات</span>
-            <span class="stat-item"><i class="fas fa-cube"></i> <span class="count" id="programsCount">0</span> برامج</span>
-            <span class="stat-item" id="popularQueryStat" style="display:none;"><i class="fas fa-fire"></i> <span id="popularQuery"></span></span>
-        </div>
-
-        <div class="chat-body" id="chatBody"></div>
-
-        <div class="chat-input-area">
-            <input type="text" id="chatInput" placeholder="💬 اسألني باللهجة السودانية... مثال: أسعار الأفلام كم؟" autocomplete="off">
-            <button id="sendBtn" title="إرسال"><i class="fas fa-paper-plane"></i></button>
-        </div>
-
-        <div class="chat-footer">
-            📞 واتساب: <a href="https://wa.me/249922265656" id="whatsapp-link">0922265656</a> | 
-            📍 السودان - امدرمان | 
-            <a href="index.html">العودة للمتجر</a>
-        </div>
-    </div>
+    </main>
 
     <script>
         (function() {
@@ -294,7 +95,9 @@
             async function loadProductsFromAPI() {
                 try {
                     const response = await fetch('/api/products');
-                    products = await response.json();
+                    if (!response.ok) throw new Error('products ' + response.status);
+                    const data = await response.json();
+                    products = Array.isArray(data) ? data : [];
                     updateStats();
                     return true;
                 } catch(e) {
@@ -307,7 +110,8 @@
             async function loadSettingsFromAPI() {
                 try {
                     const response = await fetch('/api/settings');
-                    siteSettings = await response.json();
+                    if (!response.ok) throw new Error('settings ' + response.status);
+                    siteSettings = (await response.json()) || {};
                     applySettings();
                     return true;
                 } catch(e) {
@@ -325,6 +129,7 @@
                     if (num.startsWith('00')) num = num.slice(2);
                     if (num.startsWith('0')) num = '249' + num.slice(1);
                     whatsappLink.textContent = siteSettings.whatsapp;
+                    whatsappLink.dir = 'ltr';
                     whatsappLink.href = `https://wa.me/${num}`;
                 }
             }
@@ -414,13 +219,13 @@
                 if (sorted.length > 0) {
                     const stat = document.getElementById('popularQueryStat');
                     const query = document.getElementById('popularQuery');
-                    if (stat && query) { stat.style.display = 'flex'; query.textContent = sorted[0][0]; }
+                    if (stat && query) { stat.hidden = false; query.textContent = sorted[0][0]; }
                 }
             }
 
             // ===== SUDANESE DICTIONARY =====
             const sudaneseDictionary = {
-                greetings: ['السلام', 'مرحبا', 'اهلا', 'هلا', 'كيفك', 'كيف حالك', 'عامل كيف', 'اخبارك', 'ازيك', 'hi', 'hello', 'هاي', 'صباح', 'مساء', 'صباحو', 'مساءو', 'عامل شنو', 'اخبارك شنو'],
+                greeting: ['السلام', 'مرحبا', 'اهلا', 'هلا', 'كيفك', 'كيف حالك', 'عامل كيف', 'اخبارك', 'ازيك', 'hi', 'hello', 'هاي', 'صباح', 'مساء', 'صباحو', 'مساءو', 'عامل شنو', 'اخبارك شنو'],
                 thanks: ['شكرا', 'تسلم', 'مشكور', 'الله يخليك', 'بارك الله', 'جزاك الله', 'thanks', 'شكراً'],
                 farewell: ['مع السلامة', 'باي', 'سلام', 'سلامات', 'اشوفك', 'في امان الله', 'bye', 'goodbye'],
                 warranty: ['ضمان', 'استبدال', 'صيانة', 'تصليح', 'عطل', 'مكسور', 'تبديل', 'warranty'],
@@ -434,6 +239,7 @@
                 cheapest: ['ارخص', 'أرخص', 'اقل', 'رخيص', 'cheapest', 'ارخص حاجة', 'ارخص شي'],
                 mostExpensive: ['اغلى', 'أغلى', 'اعلى', 'غالي', 'expensive', 'اغلى حاجة'],
                 build: ['تجميع', 'build', 'راكب', 'قطع', 'تجميعة', 'كمبيوتر', 'pc', 'computer', 'desktop', 'جهاز'],
+                games: ['لعبة', 'العاب', 'ألعاب', 'game', 'games', 'بلايستيشن', 'playstation', 'بلاي ستيشن', 'بلايستشن'],
                 recommendation: ['ترشيح', 'رشح', 'recommend', 'suggest', 'افضل', 'أفضل', 'best', 'top', 'نصيحة', 'رشح لي', 'نصحني'],
                 help: ['مساعدة', 'help', 'ساعد', 'مش فاهم', 'اعمل ايه', 'guide', 'شرح', 'فهمني']
             };
@@ -493,16 +299,72 @@
                     const sameType = products.filter(p => p.type === favoriteType);
                     if (sameType.length > 0) return sameType.sort(() => Math.random() - 0.5).slice(0, 2);
                 }
-                return products.sort(() => Math.random() - 0.5).slice(0, 3);
+                return products.slice().sort(() => Math.random() - 0.5).slice(0, 3);
             }
 
             function generateRecommendationMessage(recs) {
                 if (recs.length === 0) return null;
-                const cards = recs.map(p => `<div class="product-card-mini"><img src="${p.image || 'https://via.placeholder.com/50'}" alt="${p.name}"><div class="info"><div class="name">${escapeHtml(p.name)}</div><div class="price">${formatPrice(p.price)}</div></div>${getCategoryTag(p.type)}</div>`).join('');
-                return `<div class="recommendation-card"><span class="rec-badge">🌟 ترشيحات مخصصة ليك</span><p style="font-size:0.8rem;color:var(--muted);margin-bottom:8px;">بناءً على الحاجات البتعجبك</p>${cards}</div>`;
+                const cards = recs.map(p => `<a class="product-card-mini" href="index.html#product-${encodeURIComponent(p.id || '')}"><img src="${safeLink(p.image)}" alt=""><div class="info"><div class="name">${escapeHtml(p.name)}</div><div class="price">${formatPrice(p.price)}</div></div>${getCategoryTag(p.type)}</a>`).join('');
+                return `<div class="recommendation-card"><span class="rec-badge">🌟 ترشيحات مخصصة ليك</span><p class="rec-lead">بناءً على الحاجات البتعجبك</p>${cards}</div>`;
             }
 
-            function escapeHtml(s) { return String(s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'); }
+            function escapeHtml(value) { return String(value ?? '').replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch])); }
+
+            function escapeAttribute(value) { return escapeHtml(value).replace(/`/g, '&#96;'); }
+
+            const IMAGE_FILE = /\.(avif|gif|jpe?g|png|svg|webp)(\?.*)?$/i;
+
+            function safeLink(value) {
+                const raw = String(value ?? '').trim();
+                if (!raw) return 'images/logo.png';
+                try {
+                    const url = new URL(raw, location.href);
+                    const allowedHost = ['http:', 'https:'].includes(url.protocol);
+                    if (allowedHost && IMAGE_FILE.test(url.pathname)) return escapeAttribute(url.href);
+                } catch (e) { /* Ignore malformed links. */ }
+                return 'images/logo.png';
+            }
+
+            const ALLOWED_MARKUP = ['A', 'BR', 'SPAN', 'STRONG', 'B', 'DIV', 'P', 'IMG'];
+
+            // Bot replies mix plain text with a small set of tags we generate, so anything
+            // coming back from storage or a typed message is rebuilt from an allowlist.
+            function renderRichText(html) {
+                const template = document.createElement('template');
+                template.innerHTML = String(html ?? '');
+                const clean = document.createDocumentFragment();
+                template.content.childNodes.forEach(node => clean.appendChild(sanitizeNode(node)));
+                return clean;
+            }
+
+            function sanitizeNode(node) {
+                if (node.nodeType === Node.TEXT_NODE) return document.createTextNode(node.textContent);
+                if (node.nodeType !== Node.ELEMENT_NODE) return document.createDocumentFragment();
+                if (!ALLOWED_MARKUP.includes(node.tagName)) {
+                    const fragment = document.createDocumentFragment();
+                    node.childNodes.forEach(child => fragment.appendChild(sanitizeNode(child)));
+                    return fragment;
+                }
+                const element = document.createElement(node.tagName.toLowerCase());
+                if (node.tagName === 'BR') return document.createElement('br');
+                ['class', 'dir'].forEach(name => {
+                    const value = node.getAttribute(name);
+                    if (value && /^[\w\s-]+$/.test(value)) element.setAttribute(name, value);
+                });
+                if (node.tagName === 'A') {
+                    element.href = safeLink(node.getAttribute('href'));
+                    if (/^https?:/i.test(element.href)) { element.target = '_blank'; element.rel = 'noopener noreferrer'; }
+                }
+                if (node.tagName === 'IMG') {
+                    element.src = safeLink(node.getAttribute('src'));
+                    element.alt = escapeHtml(node.getAttribute('alt') || '');
+                    element.loading = 'lazy';
+                    element.width = 48;
+                    element.height = 48;
+                }
+                node.childNodes.forEach(child => element.appendChild(sanitizeNode(child)));
+                return element;
+            }
 
             // ===== RESPONSE GENERATION =====
             function generateResponse(intent, message) {
@@ -564,6 +426,12 @@
                         if (pl.length === 0) return '💻 والله ما في برامج حالياً، تابعنا للتحديثات!';
                         return `💻 *البرامج الهندسية (${pl.length}):*\n\n${pl.slice(0, 8).map((p, i) => `${i + 1}. <span class="highlight">${escapeHtml(p.name)}</span> ${getCategoryTag(p.type)} <span class="price-tag">${formatPrice(p.price)}</span>`).join('\n')}${pl.length > 8 ? '\n\n... وفي كمان!' : ''}`;
 
+                    case 'games': {
+                        const gl = products.filter(p => p.type === 'pcgames' || p.type === 'playstation');
+                        if (gl.length === 0) return '🎮 والله ما في ألعاب حالياً، تابعنا للتحديثات!';
+                        return `🎮 *الألعاب المتاحة (${gl.length}):*\n\n${gl.slice(0, 8).map((g, i) => `${i + 1}. <span class="highlight">${escapeHtml(g.name)}</span> <span class="price-tag">${formatPrice(g.price)}</span>${g.specs?.المنصة ? ' — ' + escapeHtml(g.specs.المنصة) : ''}`).join('\n')}\n\nتحب تلعب على إيه: PC ولا PlayStation؟`;
+                    }
+
                     case 'comparison':
                         if (intent.products && intent.products.length >= 2) {
                             const a = intent.products[0], b = intent.products[1];
@@ -603,12 +471,17 @@
 
             // ===== UI FUNCTIONS =====
             function addMessage(text, type) {
+                appendMessage(text, type);
+                if (type === 'bot' || type === 'user') { chatHistory.push({ text, type, time: Date.now() }); saveChatHistory(); }
+            }
+
+            function appendMessage(text, type) {
                 const div = document.createElement('div');
                 div.className = `msg ${type}`;
-                div.innerHTML = text.replace(/\n/g, '<br>');
+                div.appendChild(renderRichText(String(text ?? '').replace(/\n/g, '<br>')));
                 chatBody.appendChild(div);
                 chatBody.scrollTop = chatBody.scrollHeight;
-                if (type === 'bot' || type === 'user') { chatHistory.push({ text, type, time: Date.now() }); saveChatHistory(); }
+                if (type === 'user') div.dir = 'auto';
             }
 
             function saveChatHistory() { if (chatHistory.length > 100) chatHistory = chatHistory.slice(-100); localStorage.setItem(HISTORY_KEY, JSON.stringify(chatHistory)); }
@@ -618,7 +491,7 @@
             function showQuickChips(chips) {
                 const div = document.createElement('div');
                 div.className = 'quick-chips';
-                chips.forEach(chip => { const btn = document.createElement('button'); btn.className = 'quick-chip'; btn.innerHTML = chip.icon + ' ' + chip.text; btn.addEventListener('click', () => sendMessage(chip.query)); div.appendChild(btn); });
+                chips.forEach(chip => { const btn = document.createElement('button'); btn.type = 'button'; btn.className = 'quick-chip'; btn.innerHTML = '<span aria-hidden="true">' + chip.icon + '</span> ' + escapeHtml(chip.text); btn.addEventListener('click', () => sendMessage(chip.query)); div.appendChild(btn); });
                 chatBody.appendChild(div);
                 chatBody.scrollTop = chatBody.scrollHeight;
             }
@@ -647,6 +520,7 @@
                     { icon: '📺', text: 'المسلسلات', query: 'المسلسلات المتاحة' },
                     { icon: '💻', text: 'البرامج', query: 'البرامج الهندسية' },
                     { icon: '💰', text: 'أرخص حاجة', query: 'ارخص حاجة عندك' },
+                    { icon: '🎮', text: 'الألعاب', query: 'وريني الألعاب' },
                     { icon: '🌟', text: 'رشح لي', query: 'رشح لي حاجة' },
                     { icon: '📞', text: 'تواصل', query: 'رقم تليفونك' },
                 ]);
@@ -679,7 +553,7 @@
                 await Promise.all([loadProductsFromAPI(), loadSettingsFromAPI()]);
                 loadChatHistory();
                 updateLevelDisplay();
-                if (chatHistory.length > 0) { chatHistory.slice(-15).forEach(msg => addMessage(msg.text, msg.type)); }
+                if (chatHistory.length > 0) { chatHistory.slice(-15).forEach(msg => appendMessage(msg.text, msg.type)); }
                 else {
                     addMessage(`👋 ${getGreeting()}\n\nأنا المساعد الذكي بتاع <span class="highlight">${siteSettings.name || 'Dar3a Store'}</span>! 🇸🇩\n\n🎮 *مستواك:* ${userData.level} | ⭐ *XP:* ${userData.xp}\n\nالأقدر أساعدك فيه:\n• 🎬 الأفلام\n• 📺 المسلسلات\n• 💻 البرامج\n• 💰 الأسعار والمقارنات\n\n💡 *جرب تكتب:* "وريني الأفلام" أو "ارخص حاجة عندك"\n\nاتفضل، اسألني أي سؤال!`, 'bot');
                     showQuickChips([
@@ -687,7 +561,8 @@
                         { icon: '📺', text: 'المسلسلات', query: 'المسلسلات المتاحة' },
                         { icon: '💻', text: 'البرامج', query: 'البرامج الهندسية' },
                         { icon: '💰', text: 'أرخص حاجة', query: 'ارخص حاجة عندك' },
-                        { icon: '🌟', text: 'رشح لي', query: 'رشح لي حاجة' },
+                        { icon: '🎮', text: 'الألعاب', query: 'وريني الألعاب' },
+                    { icon: '🌟', text: 'رشح لي', query: 'رشح لي حاجة' },
                         { icon: '🔧', text: 'تجميع PC', query: 'عايز أجمع PC' },
                     ]);
                 }
@@ -696,7 +571,13 @@
             function bindEvents() {
                 sendBtn.addEventListener('click', () => sendMessage(chatInput.value));
                 chatInput.addEventListener('keypress', e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); sendMessage(chatInput.value); } });
-                refreshBtn.addEventListener('click', () => { chatBody.innerHTML = ''; chatHistory = []; localStorage.removeItem(HISTORY_KEY); initChat(); });
+                refreshBtn.addEventListener('click', () => {
+                    chatBody.replaceChildren();
+                    chatHistory = [];
+                    localStorage.removeItem(HISTORY_KEY);
+                    initChat();
+                    chatInput.focus();
+                });
                 voiceBtn.addEventListener('click', startVoiceSearch);
                 recommendBtn.addEventListener('click', () => sendMessage('رشح لي حاجة'));
                 document.addEventListener('keydown', e => { if (e.ctrlKey && e.key === 'k') { e.preventDefault(); chatInput.focus(); } if (e.key === 'Escape') chatInput.blur(); });

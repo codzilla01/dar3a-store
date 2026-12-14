@@ -6,8 +6,8 @@
     <title>404 — الصفحة غير موجودة | Dar3a Store</title>
     <meta name="theme-color" content="#0a0e17">
     <link rel="icon" type="image/png" href="images/logo.png">
-    <link href="https://fonts.googleapis.com/css2?family=Tajawal:wght@400;500;700;900&display=swap" rel="stylesheet">
-    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css">
+    <link rel="stylesheet" href="assets/fonts.css">
+    <link rel="stylesheet" href="assets/fa.css">
     <style>
         :root {
             --accent: #e63946;
@@ -15,12 +15,13 @@
         }
         * { margin: 0; padding: 0; box-sizing: border-box; }
         body {
-            font-family: 'Tajawal', sans-serif;
+            font-family: Alexandria, 'Tajawal', system-ui, sans-serif;
             min-height: 100dvh;
             display: flex; align-items: center; justify-content: center;
             background: radial-gradient(ellipse at 20% 20%, #1a2332 0%, #0a0e17 60%);
-            color: #f1f5f9; text-align: center; padding: 24px; overflow: hidden;
+            color: #f1f5f9; text-align: center; padding: 24px; overflow-x: hidden;
         }
+        .orbs { position: fixed; inset: 0; overflow: hidden; pointer-events: none; }
         .orb { position: absolute; border-radius: 50%; filter: blur(80px); opacity: 0.3; }
         .orb-1 { width: 380px; height: 380px; background: var(--accent); top: -120px; right: -100px; }
         .orb-2 { width: 300px; height: 300px; background: #4f7cff; bottom: -110px; left: -80px; }
@@ -34,6 +35,9 @@
         }
         @keyframes float { 0%,100% { transform: translateY(0); } 50% { transform: translateY(-16px); } }
         h1 { font-size: clamp(1.3rem, 5vw, 1.9rem); font-weight: 900; margin: 12px 0; }
+        .card h1 { text-wrap: balance; }
+        .card p { text-wrap: pretty; }
+        .action-icon { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.85; stroke-linecap: round; stroke-linejoin: round; flex: none; }
         p { color: #94a3b8; font-size: 1rem; line-height: 2; margin-bottom: 28px; }
         .btn {
             display: inline-flex; align-items: center; gap: 10px;
@@ -55,15 +59,17 @@
     </style>
 </head>
 <body>
-    <div class="orb orb-1"></div>
-    <div class="orb orb-2"></div>
+    <div class="orbs" aria-hidden="true">
+        <div class="orb orb-1"></div>
+        <div class="orb orb-2"></div>
+    </div>
     <div class="card">
         <div class="code">404</div>
         <h1>عذراً؟ هذه الصفحة غير موجودة</h1>
         <p>الرابط الذي تحاول الوصول إليه غير صحيح أو تمت إزالة الصفحة.<br>لا تقلق — يمكنك العودة للمتجر ومواصلة التسوق!</p>
         <div class="actions">
-            <a href="index.html" class="btn btn-primary"><i class="fas fa-store"></i> العودة للمتجر</a>
-            <a href="chat-bot.html" class="btn btn-ghost"><i class="fas fa-robot"></i> اسأل المساعد</a>
+            <a href="index.html" class="btn btn-primary"><svg class="icon action-icon" aria-hidden="true"><use href="assets/icons.svg#store"/></svg> العودة للمتجر</a>
+            <a href="chat-bot.html" class="btn btn-ghost"><svg class="icon action-icon" aria-hidden="true"><use href="assets/icons.svg#message-circle-more"/></svg> اسأل المساعد</a>
         </div>
     </div>
 </body>
