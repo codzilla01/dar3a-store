@@ -21,7 +21,8 @@
       <div class="notice" id="login-notice" role="alert"></div>
       <div class="field"><label for="username">اسم المستخدم</label><input id="username" autocomplete="username" required minlength="3" maxlength="64"></div>
       <button class="btn" id="biometric-login-btn" type="submit" style="width:100%"><i class="fa-solid fa-fingerprint"></i> دخول ببصمة الجهاز</button>
-      <p class="lead" id="biometric-login-help" style="margin:10px 0 0;font-size:.75rem">للمطور فقط. أدخل اسم المستخدم أعلاه ثم استخدم بصمة الجهاز أو Face ID أو PIN.</p>
+      <p class="lead" id="biometric-login-help" style="margin:10px 0 0;font-size:.75rem">للمطور فقط. أدخل اسم المستخدم أعلاه ثم استخدم بصمة الجهاز أو Face ID أو PIN أو مفتاح المرور المتزامن.</p>
+      <p class="lead" style="margin:10px 0 0;font-size:.75rem">هل تدخل لوحة المتجر بكلمة مرور؟ <a href="admin.html" style="color:var(--blue)">لوحة الإدارة</a> تقبل حساب المالك بكلمة المرور.</p>
       <details style="margin-top:16px"><summary>إعداد جهاز برمز من مسؤول النشر</summary>
         <div class="field"><label for="enrollment-code">رمز إعداد الجهاز (صالح لعشر دقائق)</label><input id="enrollment-code" type="password" autocomplete="off" maxlength="64" dir="ltr"></div>
         <button class="btn outline" id="enroll-device" type="button">ربط هذا الجهاز</button>
@@ -49,7 +50,7 @@
         </form>
         <div style="margin-top:24px;padding-top:20px;border-top:1px solid var(--line)">
           <h2><i class="fa-solid fa-fingerprint"></i> بصمة هذا الجهاز</h2>
-          <p class="lead">سجّل مفتاحاً غير قابل للمزامنة على جهازك. البصمة أو الوجه أو PIN يتحقق داخل الجهاز فقط؛ الخادم يحفظ مفتاحاً عاماً فقط.</p>
+          <p class="lead">سجّل بصمة جهازك أو مفتاح مرور متزامناً (iCloud أو Google أو Windows Hello). التحقق يحدث داخل جهازك؛ الخادم يحفظ مفتاحاً عاماً فقط.</p>
           <div class="field"><label for="biometric-device-name">اسم الجهاز</label><input id="biometric-device-name" maxlength="80" placeholder="مثال: هاتف المطور الشخصي"></div>
           <button class="btn outline" id="register-biometric-btn" type="button" style="width:100%"><i class="fa-solid fa-fingerprint"></i> تفعيل بصمة هذا الجهاز</button>
           <p class="lead" id="biometric-settings-help" style="margin:10px 0 0;font-size:.75rem"></p>

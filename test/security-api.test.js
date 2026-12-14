@@ -79,8 +79,9 @@ async function enrollAndAuthenticateDeveloper() {
             attestationObject: Buffer.from(attestation).toString('base64url')
         }}}, ceremony);
     };
-    assert.equal((await register(0x4d)).response.status, 400); // backup-eligible key
-    const enrolled = await register(0x45);
+    // 0x4d = backup eligible (synced passkey, what modern phones/laptops report). 0x45 = device-only
+    // key. Both are accepted; the enrollment grant is single-use, so this runs once.
+    const enrolled = await register(0x4d);
     assert.equal(enrolled.response.status, 201);
     assert.doesNotMatch(enrolled.response.headers.get('set-cookie'), /dar3a_session=/);
     assert.equal((await post(prefix + 'register/options', grant)).response.status, 401);
@@ -100,15 +101,44 @@ async function enrollAndAuthenticateDeveloper() {
     return cookie;
 }
 
-test('developer password and legacy sessions cannot access the dashboard', async () => {
+test('a password Developer session reaches the store dashboard but never the developer portal', async () => {
     const login = await post('/api/auth/login', { username: 'owner', password: process.env.DEMO_DEVELOPER_PASSWORD });
-    assert.equal(login.response.status, 401);
-    assert.equal(cookieFrom(login.response), '');
+    assert.equal(login.response.status, 200);
+    const passwordCookie = cookieFrom(login.response);
+    assert.equal(login.body.user.role, 'developer');
+    assert.equal(login.body.user.deviceVerified, false);
+    assert.equal((await request('/api/dashboard', { headers: { Cookie: passwordCookie } })).response.status, 200);
+    assert.equal((await request('/api/orders', { headers: { Cookie: passwordCookie } })).response.status, 200);
+    // Developer-only surfaces stay device-bound.
+    assert.equal((await request('/api/users', { headers: { Cookie: passwordCookie } })).response.status, 403);
+    assert.equal((await request('/api/developer/subscriptions', { headers: { Cookie: passwordCookie } })).response.status, 403);
+    assert.equal((await request('/api/auth/webauthn/credentials', { headers: { Cookie: passwordCookie } })).response.status, 403);
+
     const {body} = await request('/api/auth/me', {headers: {Cookie: developerCookie}});
     assert.equal(body.user.role, 'developer');
+    assert.equal((await request('/api/users', { headers: { Cookie: developerCookie } })).response.status, 200);
     const legacyToken = require('jsonwebtoken').sign({sub: body.user.id, role: 'developer'}, process.env.ADMIN_JWT_SECRET,
         {issuer: 'dar3a-store', audience: 'dar3a-admin', expiresIn: '1h'});
     assert.equal((await request('/api/dashboard', {headers: {Cookie: `dar3a_session=${legacyToken}`}})).response.status, 401);
+});
+
+test('owner can sign in with a password to the dashboard', async () => {
+    const created = await request('/api/users', {
+        method: 'POST', headers: { 'Content-Type': 'application/json', Cookie: developerCookie },
+        body: JSON.stringify({ username: 'owner.login', display_name: 'Owner Login', role: 'admin', password: 'OwnerPassword123!' })
+    });
+    assert.equal(created.response.status, 201);
+    const duplicate = await request('/api/users', {
+        method: 'POST', headers: { 'Content-Type': 'application/json', Cookie: developerCookie },
+        body: JSON.stringify({ username: 'owner.login', display_name: 'Owner Again', role: 'admin', password: 'OwnerPassword123!' })
+    });
+    assert.equal(duplicate.response.status, 409);
+    assert.equal(duplicate.body.error, 'اسم المستخدم مستخدم بالفعل. اختر اسماً آخر.');
+    const login = await post('/api/auth/login', { username: 'owner.login', password: 'OwnerPassword123!' });
+    assert.equal(login.response.status, 200);
+    assert.equal(login.body.user.deviceVerified, true);
+    assert.equal((await request('/api/dashboard', { headers: { Cookie: cookieFrom(login.response) } })).response.status, 200);
+    assert.equal((await post('/api/auth/login', { username: 'owner.login', password: 'wrong-password-123' })).response.status, 401);
 });
 
 test('server calculates order total and ignores client supplied prices', async () => {

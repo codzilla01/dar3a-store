@@ -50,6 +50,8 @@ app.use(express.urlencoded({ extended: false, limit: '20kb' }));
 
 const apiLimiter = rateLimit({ windowMs: 15 * 60 * 1000, limit: 300, standardHeaders: 'draft-8', legacyHeaders: false, message: { error: 'تم تجاوز الحد المسموح من الطلبات، حاول لاحقاً.' } });
 const authLimiter = rateLimit({ windowMs: 15 * 60 * 1000, limit: 10, standardHeaders: 'draft-8', legacyHeaders: false, skipSuccessfulRequests: true, message: { error: 'محاولات دخول كثيرة. حاول بعد 15 دقيقة.' } });
+// One biometric login is several requests (options, verify, session restore), so its own budget is wider.
+const webauthnLimiter = rateLimit({ windowMs: 15 * 60 * 1000, limit: 30, standardHeaders: 'draft-8', legacyHeaders: false, skipSuccessfulRequests: true, message: { error: 'محاولات دخول كثيرة. حاول بعد 15 دقيقة.' } });
 const publicWriteLimiter = rateLimit({ windowMs: 10 * 60 * 1000, limit: 20, standardHeaders: 'draft-8', legacyHeaders: false, message: { error: 'طلبات كثيرة. حاول لاحقاً.' } });
 app.use('/api', apiLimiter);
 
@@ -277,7 +279,7 @@ function cleanItems(items) {
 }
 
 function signSession(user, credentialId) {
-    return jwt.sign({ sub: user.id, role: user.role, username: user.username, credentialId }, JWT_SECRET, {
+    return jwt.sign({ sub: user.id, role: user.role, username: user.username, credentialId, deviceVerified: Boolean(credentialId) }, JWT_SECRET, {
         algorithm: 'HS256', issuer: 'dar3a-store', audience: 'dar3a-admin', expiresIn: '8h'
     });
 }
@@ -289,12 +291,17 @@ async function requireAuth(req, res, next) {
         const payload = jwt.verify(token, JWT_SECRET, { algorithms: ['HS256'], issuer: 'dar3a-store', audience: 'dar3a-admin' });
         const user = await db.getUserById(payload.sub);
         if (!user || !user.is_active || user.role !== payload.role) throw publicError('الجلسة غير صالحة.', 401);
-        // Legacy password-only developer sessions must not survive this policy change.
+        // Tokens from before this policy carry no flag and must be re-issued by a fresh login.
+        if (typeof payload.deviceVerified !== 'boolean') throw publicError('انتهت الجلسة، سجّل الدخول من جديد.', 401);
+        // A Developer session is "device verified" only when it came from a registered WebAuthn
+        // credential. Password sessions still reach the store dashboard, never the developer portal.
+        let deviceVerified = user.role === 'admin';
         if (user.role === 'developer') {
             const device = payload.credentialId && await db.getWebAuthnCredential(payload.credentialId);
-            if (!isDeviceBound(device) || device.user_id !== user.id) throw publicError('سجّل الدخول بجهاز المطور المسجّل.', 401);
+            deviceVerified = Boolean(device) && device.user_id === user.id && isDeviceBound(device);
         }
         req.user = db.withoutSecrets ? db.withoutSecrets(user) : (() => { const { password_hash, ...safe } = user; return safe; })();
+        req.deviceVerified = deviceVerified;
         next();
     } catch (error) {
         if (error.public) return next(error);
@@ -305,6 +312,12 @@ async function requireAuth(req, res, next) {
 function requireRole(...roles) {
     return (req, res, next) => {
         if (!req.user || !roles.includes(req.user.role)) return next(publicError('ليس لديك الصلاحية المطلوبة.', 403));
+        // Developer-only surfaces (the user manager, the subscription portal, credentials) stay bound to
+        // a registered device even when the Developer role arrived through the shared password dashboard.
+        const developerOnly = roles.length === 1 && roles[0] === 'developer';
+        if (developerOnly && req.user.role === 'developer' && !req.deviceVerified) {
+            return next(publicError('هذا القسم يتطلب الدخول بجهاز المطور المسجّل من بوابة المطور.', 403));
+        }
         next();
     };
 }
@@ -362,21 +375,27 @@ app.post('/api/license/verify', publicWriteLimiter, async (req, res, next) => {
     } catch (error) { next(error); }
 });
 
-// Password login is for store owners (admin) only.
+// The dashboard password login serves store owners (admin) and the Developer account itself.
+// Developer-only sections still require a device-verified session, which a password session is not.
+const passwordRoles = ['admin', 'developer'];
 app.post('/api/auth/login', authLimiter, async (req, res, next) => {
     try {
         const username = canonicalUsername(req.body.username);
         const password = String(req.body.password || '');
         const user = await db.getUserByUsername(username);
-        const valid = user?.role === 'admin' && user.is_active && password && await bcrypt.compare(password, user.password_hash);
+        const valid = passwordRoles.includes(user?.role) && user.is_active && password && await bcrypt.compare(password, user.password_hash);
         if (!valid) throw publicError('اسم المستخدم أو كلمة المرور غير صحيحين.', 401);
         await db.updateUserLogin(user.id);
         res.cookie('dar3a_session', signSession(user), sessionCookieOptions());
-        res.json({ success: true, user: db.withoutSecrets ? db.withoutSecrets(user) : { id: user.id, username: user.username, role: user.role, display_name: user.display_name } });
+        // Owners get full dashboard scope from a password; a Developer password session never counts
+        // as device verified, so the developer portal stays closed to it.
+        res.json({ success: true, user: sessionUser(db.withoutSecrets ? db.withoutSecrets(user) : { id: user.id, username: user.username, role: user.role, display_name: user.display_name }, user.role === 'admin') });
     } catch (error) { next(error); }
 });
+// Marks a WebAuthn credential the strict session policy accepts. Legacy device-only keys stay valid,
+// and synced passkeys are allowed because the ceremony already required user verification.
 function isDeviceBound(credential) {
-    return credential?.device_type === 'singleDevice' && credential.backed_up === false;
+    return Boolean(credential) && ['singleDevice', 'multiDevice'].includes(credential.device_type);
 }
 
 // A provisioning code can authorize registration, never a dashboard session.
@@ -391,13 +410,15 @@ async function authorizeRegistration(req, res, next) {
         if (!user?.is_active || user.role !== 'developer' || !await db.checkEnrollment(user.id, digest)) throw invalid();
         req.enrollmentHash = digest;
         req.user = user;
+        // The one-use enrollment code is the device bootstrap authority.
+        req.deviceVerified = true;
         next();
     } catch (error) { next(error); }
 }
 
 // WebAuthn platform authenticators use the device's biometric/PIN system. Only
 // Developer accounts can register and use a biometric credential.
-app.post('/api/auth/webauthn/register/options', authLimiter, authorizeRegistration, requireRole('developer'), async (req, res, next) => {
+app.post('/api/auth/webauthn/register/options', webauthnLimiter, authorizeRegistration, requireRole('developer'), async (req, res, next) => {
     try {
         const config = getWebAuthnConfig(req);
         const credentials = await db.listWebAuthnCredentials(req.user.id);
@@ -421,7 +442,7 @@ app.post('/api/auth/webauthn/register/options', authLimiter, authorizeRegistrati
         res.json(options);
     } catch (error) { next(error); }
 });
-app.post('/api/auth/webauthn/register/verify', authLimiter, authorizeRegistration, requireRole('developer'), async (req, res, next) => {
+app.post('/api/auth/webauthn/register/verify', webauthnLimiter, authorizeRegistration, requireRole('developer'), async (req, res, next) => {
     try {
         const ceremony = readWebAuthnChallenge(req, req.enrollmentHash || 'register');
         clearWebAuthnChallenge(res);
@@ -441,7 +462,9 @@ app.post('/api/auth/webauthn/register/verify', authLimiter, authorizeRegistratio
         }
         if (!verification.verified || !verification.registrationInfo) throw publicError('تعذر التحقق من بصمة الجهاز.', 400);
         const { credential, credentialDeviceType, credentialBackedUp } = verification.registrationInfo;
-        if (credentialDeviceType !== 'singleDevice' || credentialBackedUp) throw publicError('اختر مفتاحاً محفوظاً على هذا الجهاز فقط؛ المفاتيح القابلة للمزامنة غير مقبولة.');
+        // Synced passkeys (iCloud Keychain, Google Password Manager, Windows) are accepted: modern
+        // phones and laptops report them as multi-device, which would otherwise block most owners.
+        if (credentialBackedUp && credentialDeviceType !== 'multiDevice') throw publicError('تعذر التحقق من نوع مفتاح الجهاز.', 400);
         if (req.enrollmentHash && !await db.checkEnrollment(req.user.id, req.enrollmentHash, true)) throw publicError('انتهت صلاحية رمز الإعداد.', 401);
         const saved = await db.saveWebAuthnCredential({
             user_id: req.user.id,
@@ -456,7 +479,7 @@ app.post('/api/auth/webauthn/register/verify', authLimiter, authorizeRegistratio
         res.status(201).json({ success: true, credential: saved });
     } catch (error) { next(error); }
 });
-app.post('/api/auth/webauthn/authenticate/options', authLimiter, async (req, res, next) => {
+app.post('/api/auth/webauthn/authenticate/options', webauthnLimiter, async (req, res, next) => {
     try {
         const username = canonicalUsername(req.body.username);
         const user = await db.getUserByUsername(username);
@@ -474,7 +497,7 @@ app.post('/api/auth/webauthn/authenticate/options', authLimiter, async (req, res
         res.json(options);
     } catch (error) { next(error); }
 });
-app.post('/api/auth/webauthn/authenticate/verify', authLimiter, async (req, res, next) => {
+app.post('/api/auth/webauthn/authenticate/verify', webauthnLimiter, async (req, res, next) => {
     try {
         const ceremony = readWebAuthnChallenge(req, 'authenticate');
         clearWebAuthnChallenge(res);
@@ -502,10 +525,10 @@ app.post('/api/auth/webauthn/authenticate/verify', authLimiter, async (req, res,
         } catch (error) {
             throw publicError('تعذر التحقق من بصمة الجهاز.', 401);
         }
-        if (!verification.verified || verification.authenticationInfo.credentialDeviceType !== 'singleDevice' || verification.authenticationInfo.credentialBackedUp) throw publicError('تعذر التحقق من بصمة الجهاز.', 401);
+        if (!verification.verified) throw publicError('تعذر التحقق من بصمة الجهاز.', 401);
         await db.updateWebAuthnCredential(credential.credential_id, verification.authenticationInfo.newCounter);
         res.cookie('dar3a_session', signSession(user, credentialId), sessionCookieOptions());
-        res.json({ success: true, user: db.withoutSecrets ? db.withoutSecrets(user) : { id: user.id, username: user.username, role: user.role, display_name: user.display_name } });
+        res.json({ success: true, user: sessionUser(db.withoutSecrets ? db.withoutSecrets(user) : { id: user.id, username: user.username, role: user.role, display_name: user.display_name }, true) });
     } catch (error) { next(error); }
 });
 app.get('/api/auth/webauthn/credentials', requireAuth, requireRole('developer'), async (req, res, next) => {
@@ -537,7 +560,9 @@ app.post('/api/auth/logout', (req, res) => {
     res.clearCookie('dar3a_session', { httpOnly: true, secure: production, sameSite: 'strict', path: '/' });
     res.json({ success: true });
 });
-app.get('/api/auth/me', requireAuth, (req, res) => res.json({ user: req.user }));
+// Only surfaced to the browser as a session hint ("device verified" or password-only), never stored.
+const sessionUser = (user, deviceVerified) => ({ ...user, deviceVerified: Boolean(deviceVerified) });
+app.get('/api/auth/me', requireAuth, (req, res) => res.json({ user: sessionUser(req.user, req.deviceVerified) }));
 
 // Developer dashboard and store administration
 app.get('/api/dashboard', requireAuth, requireRole('developer', 'admin'), async (req, res, next) => {
@@ -603,9 +628,16 @@ app.post('/api/users', requireAuth, requireRole('developer'), async (req, res, n
         const role = cleanText(req.body.role, 'الدور', { required: true, max: 20 });
         if (!['developer', 'admin'].includes(role)) throw publicError('الدور غير صحيح.');
         const password = validPassword(req.body.password);
-        const user = await db.createUser({ username: canonicalUsername(req.body.username), display_name: cleanText(req.body.display_name, 'الاسم الظاهر', { required: true, max: 100 }), role, password_hash: await bcrypt.hash(password, 12) });
+        const username = canonicalUsername(req.body.username);
+        if (await db.getUserByUsername(username)) throw publicError('اسم المستخدم مستخدم بالفعل. اختر اسماً آخر.', 409);
+        const user = await db.createUser({ username, display_name: cleanText(req.body.display_name, 'الاسم الظاهر', { required: true, max: 100 }), role, password_hash: await bcrypt.hash(password, 12) });
         res.status(201).json({ success: true, user });
-    } catch (error) { next(error); }
+    } catch (error) {
+        // Two requests can still race between the check and the insert; keep the message friendly.
+        const conflict = error?.code === '23505' || /duplicate key|already exists/i.test(String(error?.message || ''));
+        if (conflict) return next(publicError('اسم المستخدم مستخدم بالفعل. اختر اسماً آخر.', 409));
+        next(error);
+    }
 });
 app.patch('/api/users/:id', requireAuth, requireRole('developer'), async (req, res, next) => {
     try {

@@ -6,7 +6,8 @@
 
 ## ما تغيّر في النسخة الإنتاجية
 
-- دخول المالك (`admin`) باسم المستخدم وكلمة المرور؛ لا يوجد Telegram OTP أو كلمات مرور افتراضية في الإنتاج.
+- دخول المالك (`admin`) باسم المستخدم وكلمة المرور من `/admin.html`؛ لا يوجد Telegram OTP أو كلمات مرور افتراضية في الإنتاج.
+- حساب `developer` يستطيع أيضاً فتح لوحة الإدارة بكلمة المرور لإدارة المتجر، لكن أقسام المستخدمين والاشتراكات وأجهزة البصمة تبقى محمية بدخول بصمة الجهاز من `/developer.html`.
 - الجلسة JWT محفوظة في **HttpOnly / SameSite=Strict cookie**، وليست في LocalStorage.
 - جميع عمليات الإدارة، الطلبات، المشتركين، الكوبونات، الإعدادات والمستخدمين محمية بصلاحيات خادمية.
 - الأدوار الوحيدة: `developer` و`admin`.
@@ -41,7 +42,7 @@ DEMO_OWNER_PASSWORD="ChangeThisOwnerPassword123!" \
 npm start
 ```
 
-افتح `http://localhost:3000`. لإعداد الجهاز في `/developer.html` استخدم اسم العرض `demo-admin` وقيمة `DEMO_ENROLLMENT_CODE` خلال عشر دقائق. لدخول لوحة `/admin.html` بكلمة مرور استخدم حساب العرض `demo-owner` (دور Admin) لأن مسار كلمة المرور مخصص للمالك ولا يقبل حساب المطور. حسابا العرض صالحان **محلياً فقط** عند تفعيل وضع العرض صراحةً.
+افتح `http://localhost:3000`. **لوحة الإدارة هي `/admin.html`** (بكلمة مرور)، و**بوابة المطور هي `/developer.html`** (ببصمة الجهاز فقط). لإعداد الجهاز في `/developer.html` استخدم اسم العرض `demo-admin` وقيمة `DEMO_ENROLLMENT_CODE` خلال عشر دقائق. لدخول لوحة `/admin.html` بكلمة مرور استخدم حساب العرض `demo-owner` (حساب مالك). حساب `demo-admin` (مطور) يفتح لوحة المتجر بكلمة المرور أيضاً، لكن المستخدمين والاشتراكات تحتاج بصمة جهازه. حسابا العرض صالحان **محلياً فقط** عند تفعيل وضع العرض صراحةً.
 
 ## إعداد الإنتاج
 
@@ -94,6 +95,18 @@ npm run bootstrap-developer -- developer 'Use-a-unique-strong-password-123' 'Sto
 - لا تكتب كلمة المرور في Git أو في SQL Editor.
 - يشفّر الأمر كلمة المرور بـ bcrypt ثم ينشئ أو يعيد ضبط حساب `developer` بدور Developer كامل الصلاحيات.
 - اربط الجهاز برمز الإعداد الذي يطبعه الأمر (عشر دقائق، استخدام واحد)، ثم سجّل الدخول من `/admin.html` ببصمة جهاز Developer، ثم أنشئ حسابات Admin من قسم **مستخدمو النظام**.
+
+### إنشاء حساب المالك (بدون بصمة جهاز)
+
+إذا لم يكن لديك جهاز يدعم البصمة، أو أردت الدخول من أي متصفح بكلمة مرور:
+
+```bash
+npm run bootstrap-owner -- owner 'Use-a-unique-strong-password-123' 'Store Owner'
+```
+
+- ينشئ الحساب بدور `admin` فوراً، ويمكن الدخول من `/admin.html` مباشرة.
+- يعيد تعيين كلمة المرور إذا كان الحساب موجوداً، ويحذف أي بصمة قديمة مرتبطة به.
+- إدارة المستخدمين والاشتراكات تبقى لدور المطور بجلسة بصمة فقط.
 
 ### 4. النشر على Vercel
 
@@ -151,10 +164,10 @@ Content-Type: application/json
 |---|---|
 | `GET /api/products`, `GET /api/settings` | عام |
 | `POST /api/newsletter`, `POST /api/orders` | عام ومحدود المعدل |
-| `POST /api/auth/login`, `POST /api/auth/logout`, `GET /api/auth/me` | جلسات الإدارة |
+| `POST /api/auth/login`, `POST /api/auth/logout`, `GET /api/auth/me` | جلسات الإدارة: `admin` بكلمة المرور، و`developer` بكلمة المرور للوحة فقط أو بالبصمة للأقسام الكاملة |
 | `/api/auth/webauthn/*` | بصمة/Passkey لـ Developer فقط؛ يلزم HTTPS والإعداد الصحيح |
 | `GET /api/dashboard`، المنتجات، الإعدادات، الكوبونات، الطلبات، المشتركين | Developer أو Admin |
-| `/api/users` وإدارة الحسابات | Developer فقط |
+| `/api/users` وإدارة الحسابات | Developer فقط بجلسة بصمة جهاز |
 | `/api/developer/subscriptions*` | Developer فقط |
 | `POST /api/auth/change-password` | صاحب الحساب المسجل فقط |
 | `POST /api/license/verify` | عام، محدود المعدل، ولا يعرض بيانات حساسة |
