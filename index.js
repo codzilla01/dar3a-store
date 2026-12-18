@@ -61,8 +61,10 @@ function publicError(message, status = 400) {
 }
 
 function ensureConfigured(req, res, next) {
-    if (!db.configured && !allowDemoMode) return next(publicError('الخدمة غير مهيأة بعد.', 503));
-    if (!JWT_SECRET || JWT_SECRET.length < 32) return next(publicError('إعدادات الحماية غير مكتملة.', 503));
+    if (!db.configured && !allowDemoMode) {
+        return next(publicError('الخدمة غير مهيأة بعد: إعدادات Supabase ناقصة. أضف SUPABASE_URL وSUPABASE_SERVICE_KEY في إعدادات المشروع على Vercel، ثم أعد النشر. بعد ذلك أنشئ أول حساب مالك بالأمر npm run bootstrap-owner.', 503));
+    }
+    if (!JWT_SECRET || JWT_SECRET.length < 32) return next(publicError('إعدادات الحماية غير مكتملة: أضف ADMIN_JWT_SECRET بطول 32 حرفاً على الأقل في Vercel ثم أعد النشر.', 503));
     next();
 }
 
@@ -320,9 +322,15 @@ function oneYearFrom(date = new Date()) {
 }
 
 app.get('/api/health', (req, res) => {
-    res.status((db.configured || allowDemoMode) && JWT_SECRET?.length >= 32 ? 200 : 503).json({
-        status: (db.configured || allowDemoMode) && JWT_SECRET?.length >= 32 ? 'ok' : 'configuration_required',
+    const healthy = (db.configured || allowDemoMode) && JWT_SECRET?.length >= 32;
+    res.status(healthy ? 200 : 503).json({
+        status: healthy ? 'ok' : 'configuration_required',
         database: db.configured ? 'supabase' : allowDemoMode ? 'demo' : 'not_configured',
+        configuration: {
+            supabaseUrl: Boolean(process.env.SUPABASE_URL?.trim()),
+            supabaseServiceKey: Boolean(process.env.SUPABASE_SERVICE_KEY?.trim()),
+            adminJwtSecret: Boolean(JWT_SECRET && JWT_SECRET.length >= 32)
+        },
         license: licenseRequired ? licenseCache.status : 'not_required',
         timestamp: new Date().toISOString()
     });

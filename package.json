@@ -30,7 +30,7 @@
     "start": "node server.js",
     "dev": "nodemon server.js",
     "build": "echo 'No build step needed'",
-    "check": "node --check index.js && node --check database.js && node --check fallback-db.js && node --check server.js && node --check scripts/bootstrap-developer.js && node --check public/webauthn.js",
+    "check": "node --check index.js && node --check database.js && node --check fallback-db.js && node --check server.js && node --check scripts/bootstrap-developer.js && node --check scripts/bootstrap-owner.js && node --check public/webauthn.js",
     "test": "node --test",
     "bootstrap-developer": "node scripts/bootstrap-developer.js"
   },
