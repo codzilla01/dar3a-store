@@ -83,10 +83,16 @@ create table if not exists public.admin_users (
     role text not null check (role in ('developer', 'admin')),
     password_hash text not null,
     is_active boolean not null default true,
+    totp_secret text,
+    totp_pending_secret text,
+    totp_enabled boolean not null default false,
     last_login_at timestamptz,
     created_at timestamptz not null default now(),
     updated_at timestamptz not null default now()
 );
+alter table public.admin_users add column if not exists totp_secret text;
+alter table public.admin_users add column if not exists totp_pending_secret text;
+alter table public.admin_users add column if not exists totp_enabled boolean not null default false;
 create index if not exists admin_users_active_idx on public.admin_users (username, is_active);
 
 -- Role migration from the earlier three-role release. Existing Super Admin

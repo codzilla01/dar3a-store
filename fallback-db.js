@@ -48,7 +48,7 @@ const store = {
     subscribers: [],
     users: [
         { id: uid(), username: demoUsername, display_name: 'مطور العرض', role: 'developer', password_hash: bcrypt.hashSync(demoPassword, 12), is_active: true, created_at: now(), updated_at: now(), last_login_at: null },
-        { id: uid(), username: demoOwnerUsername, display_name: 'مالك المتجر (عرض)', role: 'admin', password_hash: bcrypt.hashSync(demoOwnerPassword, 12), is_active: true, created_at: now(), updated_at: now(), last_login_at: null }
+        { id: uid(), username: demoOwnerUsername, display_name: 'مالك المتجر (عرض)', role: 'admin', password_hash: bcrypt.hashSync(demoOwnerPassword, 12), is_active: true, totp_enabled: false, created_at: now(), updated_at: now(), last_login_at: null }
     ],
     webauthnCredentials: [],
     subscriptions: [],
@@ -60,7 +60,7 @@ let enrollmentHash = demoCode && crypto.createHash('sha256').update(demoCode).di
 const enrollmentExpiry = Date.now() + 10 * 60_000;
 
 const copy = (value) => JSON.parse(JSON.stringify(value));
-const safeUser = (user) => { const { password_hash, ...safe } = user; return copy(safe); };
+const safeUser = (user) => { const { password_hash, totp_secret, totp_pending_secret, ...safe } = user; return copy(safe); };
 
 function getProduct(id) { return store.products.find((product) => product.id === id); }
 
@@ -115,7 +115,7 @@ module.exports = {
     async getUserById(id) { const item = store.users.find((user) => user.id === id); return item ? copy(item) : null; },
     async updateUserLogin(id) { const item = store.users.find((user) => user.id === id); if (item) item.last_login_at = now(); },
     async listUsers() { return store.users.map(safeUser); },
-    async createUser(user) { const item = { id: uid(), ...copy(user), is_active: true, created_at: now(), updated_at: now(), last_login_at: null }; store.users.push(item); return safeUser(item); },
+    async createUser(user) { const item = { id: uid(), ...copy(user), is_active: true, totp_enabled: false, created_at: now(), updated_at: now(), last_login_at: null }; store.users.push(item); return safeUser(item); },
     async updateUser(id, changes) { const item = store.users.find((user) => user.id === id); if (!item) throw new Error('المستخدم غير موجود'); Object.assign(item, copy(changes), { updated_at: now() }); return safeUser(item); },
     async checkEnrollment(userId, digest, consume = false) {
         if (userId !== store.users[0].id || Date.now() >= enrollmentExpiry || digest !== enrollmentHash) return false;

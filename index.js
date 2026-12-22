@@ -7,6 +7,8 @@ const { rateLimit } = require('express-rate-limit');
 const jwt = require('jsonwebtoken');
 const bcrypt = require('bcryptjs');
 const crypto = require('crypto');
+const { generateSecret, generateURI, generateSync, verifySync } = require('otplib');
+const QRCode = require('qrcode');
 const {
     generateRegistrationOptions,
     verifyRegistrationResponse,
@@ -49,7 +51,7 @@ app.use(express.json({ limit: '100kb', strict: true }));
 app.use(express.urlencoded({ extended: false, limit: '20kb' }));
 
 const apiLimiter = rateLimit({ windowMs: 15 * 60 * 1000, limit: 300, standardHeaders: 'draft-8', legacyHeaders: false, message: { error: 'تم تجاوز الحد المسموح من الطلبات، حاول لاحقاً.' } });
-const authLimiter = rateLimit({ windowMs: 15 * 60 * 1000, limit: 10, standardHeaders: 'draft-8', legacyHeaders: false, skipSuccessfulRequests: true, message: { error: 'محاولات دخول كثيرة. حاول بعد 15 دقيقة.' } });
+const authLimiter = rateLimit({ windowMs: 15 * 60 * 1000, limit: allowDemoMode ? 100 : 10, standardHeaders: 'draft-8', legacyHeaders: false, skipSuccessfulRequests: true, message: { error: 'محاولات دخول كثيرة. حاول بعد 15 دقيقة.' } });
 const publicWriteLimiter = rateLimit({ windowMs: 10 * 60 * 1000, limit: 20, standardHeaders: 'draft-8', legacyHeaders: false, message: { error: 'طلبات كثيرة. حاول لاحقاً.' } });
 app.use('/api', apiLimiter);
 
@@ -58,6 +60,24 @@ function publicError(message, status = 400) {
     error.status = status;
     error.public = true;
     return error;
+}
+
+function encryptTotpSecret(secret) {
+    const key = crypto.createHash('sha256').update(`${JWT_SECRET}:dar3a-totp:v1`).digest();
+    const iv = crypto.randomBytes(12);
+    const cipher = crypto.createCipheriv('aes-256-gcm', key, iv);
+    const encrypted = Buffer.concat([cipher.update(secret, 'utf8'), cipher.final()]);
+    return `v1:${iv.toString('base64url')}:${cipher.getAuthTag().toString('base64url')}:${encrypted.toString('base64url')}`;
+}
+
+function decryptTotpSecret(value) {
+    if (!value) return null;
+    const [version, iv, tag, encrypted] = String(value).split(':');
+    if (version !== 'v1' || !iv || !tag || !encrypted) throw new Error('Invalid encrypted TOTP secret format');
+    const key = crypto.createHash('sha256').update(`${JWT_SECRET}:dar3a-totp:v1`).digest();
+    const decipher = crypto.createDecipheriv('aes-256-gcm', key, Buffer.from(iv, 'base64url'));
+    decipher.setAuthTag(Buffer.from(tag, 'base64url'));
+    return Buffer.concat([decipher.update(Buffer.from(encrypted, 'base64url')), decipher.final()]).toString('utf8');
 }
 
 function ensureConfigured(req, res, next) {
@@ -279,7 +299,7 @@ function cleanItems(items) {
 }
 
 function signSession(user, credentialId) {
-    return jwt.sign({ sub: user.id, role: user.role, username: user.username, credentialId }, JWT_SECRET, {
+    return jwt.sign({ sub: user.id, role: user.role, username: user.username, credentialId, totpVerified: user.role === 'admin' && user.totp_enabled === true }, JWT_SECRET, {
         algorithm: 'HS256', issuer: 'dar3a-store', audience: 'dar3a-admin', expiresIn: '8h'
     });
 }
@@ -291,6 +311,7 @@ async function requireAuth(req, res, next) {
         const payload = jwt.verify(token, JWT_SECRET, { algorithms: ['HS256'], issuer: 'dar3a-store', audience: 'dar3a-admin' });
         const user = await db.getUserById(payload.sub);
         if (!user || !user.is_active || user.role !== payload.role) throw publicError('الجلسة غير صالحة.', 401);
+        if (user.role === 'admin' && (payload.totpVerified !== true || !user.totp_enabled)) throw publicError('سجّل الدخول مجدداً بكلمة المرور ورمز تطبيق المصادقة.', 401);
         // Legacy password-only developer sessions must not survive this policy change.
         if (user.role === 'developer') {
             const device = payload.credentialId && await db.getWebAuthnCredential(payload.credentialId);
@@ -370,7 +391,8 @@ app.post('/api/license/verify', publicWriteLimiter, async (req, res, next) => {
     } catch (error) { next(error); }
 });
 
-// Password login is for store owners (admin) only.
+// Owner password + per-account authenticator code. First successful password
+// login enrolls an authenticator before issuing any dashboard session.
 app.post('/api/auth/login', authLimiter, async (req, res, next) => {
     try {
         const username = canonicalUsername(req.body.username);
@@ -378,9 +400,45 @@ app.post('/api/auth/login', authLimiter, async (req, res, next) => {
         const user = await db.getUserByUsername(username);
         const valid = user?.role === 'admin' && user.is_active && password && await bcrypt.compare(password, user.password_hash);
         if (!valid) throw publicError('اسم المستخدم أو كلمة المرور غير صحيحين.', 401);
+
+        if (!user.totp_enabled || !user.totp_secret) {
+            const pending = user.totp_pending_secret ? decryptTotpSecret(user.totp_pending_secret) : generateSecret();
+            if (!user.totp_pending_secret) await db.updateUser(user.id, { totp_pending_secret: encryptTotpSecret(pending) });
+            const uri = generateURI({ issuer: 'Dar3a Store', label: `${user.display_name} (${user.username})`, secret: pending });
+            res.set('Cache-Control', 'no-store');
+            return res.json({ success: false, totpSetupRequired: true, qrCode: await QRCode.toDataURL(uri), manualKey: pending, message: 'امسح رمز QR بتطبيق المصادقة ثم أدخل الرمز الظاهر فيه لإكمال الإعداد.' });
+        }
+
+        const token = String(req.body.code || '').replace(/\s/g, '');
+        if (!/^\d{6}$/.test(token)) return res.status(401).json({ error: 'أدخل رمز التطبيق المكوّن من 6 أرقام.', totpRequired: true });
+        const secret = decryptTotpSecret(user.totp_secret);
+        const verified = verifySync({ token, secret });
+        if (!verified.valid) return res.status(401).json({ error: 'رمز التطبيق غير صحيح أو انتهت صلاحيته.', totpRequired: true });
         await db.updateUserLogin(user.id);
         res.cookie('dar3a_session', signSession(user), sessionCookieOptions());
         res.json({ success: true, user: db.withoutSecrets ? db.withoutSecrets(user) : { id: user.id, username: user.username, role: user.role, display_name: user.display_name } });
+    } catch (error) { next(error); }
+});
+
+app.post('/api/auth/totp/confirm', authLimiter, async (req, res, next) => {
+    try {
+        const username = canonicalUsername(req.body.username);
+        const password = String(req.body.password || '');
+        const token = String(req.body.code || '').replace(/\s/g, '');
+        const user = await db.getUserByUsername(username);
+        const valid = user?.role === 'admin' && user.is_active && password && await bcrypt.compare(password, user.password_hash);
+        if (!valid || !user.totp_pending_secret || user.totp_enabled) throw publicError('تعذر تأكيد إعداد التطبيق. أعد تسجيل الدخول وحاول مجدداً.', 401);
+        const secret = decryptTotpSecret(user.totp_pending_secret);
+        const verified = /^\d{6}$/.test(token) ? verifySync({ token, secret }) : { valid: false };
+        if (!verified.valid) throw publicError('الرمز غير صحيح. تأكد من وقت الهاتف وحاول بالرمز الحالي.', 401);
+        await db.updateUser(user.id, {
+            totp_secret: encryptTotpSecret(secret), totp_pending_secret: null,
+            totp_enabled: true
+        });
+        await db.updateUserLogin(user.id);
+        const authenticatedUser = await db.getUserById(user.id);
+        res.cookie('dar3a_session', signSession(authenticatedUser), sessionCookieOptions());
+        res.json({ success: true, user: db.withoutSecrets ? db.withoutSecrets(authenticatedUser) : { id: user.id, username: user.username, role: user.role, display_name: user.display_name } });
     } catch (error) { next(error); }
 });
 function isDeviceBound(credential) {
@@ -619,6 +677,11 @@ app.patch('/api/users/:id', requireAuth, requireRole('developer'), async (req, r
     try {
         if (req.params.id === req.user.id && (req.body.is_active === false || (req.body.role && req.body.role !== 'developer'))) throw publicError('لا يمكنك تعطيل أو خفض صلاحيات حساب المطور الحالي.');
         const changes = {};
+        if (req.body.resetTotp === true) {
+            changes.totp_secret = null;
+            changes.totp_pending_secret = null;
+            changes.totp_enabled = false;
+        }
         if (req.body.display_name !== undefined) changes.display_name = cleanText(req.body.display_name, 'الاسم الظاهر', { required: true, max: 100 });
         if (req.body.is_active !== undefined) changes.is_active = Boolean(req.body.is_active);
         if (req.body.role !== undefined) {

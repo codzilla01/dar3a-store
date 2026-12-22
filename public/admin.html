@@ -192,14 +192,27 @@
             <p id="login-subtitle">لوحة تحكم المطور والإدارة الآمنة</p>
             <form id="login-form" autocomplete="on" style="text-align:right;margin-top:24px;">
                 <div class="form-group"><label for="login-username">اسم المستخدم</label><input class="form-control" id="login-username" name="username" autocomplete="username" required minlength="3" maxlength="64"></div>
-                <div class="form-group"><label for="login-password">كلمة المرور (للمالك فقط)</label><input class="form-control" id="login-password" name="password" type="password" autocomplete="current-password" required minlength="12" maxlength="128"></div>
-                <button class="telegram-btn" id="login-submit" type="submit"><i class="fas fa-right-to-bracket"></i> دخول المالك بكلمة المرور</button>
+                <div class="form-group"><label for="login-password">كلمة المرور</label><input class="form-control" id="login-password" name="password" type="password" autocomplete="current-password" required minlength="12" maxlength="128"></div>
+                <div class="form-group" id="login-totp-group" hidden><label for="login-totp-code">رمز تطبيق المصادقة (6 أرقام)</label><input class="form-control" id="login-totp-code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6"></div>
+                <button class="telegram-btn" id="login-submit" type="submit"><i class="fas fa-right-to-bracket"></i> دخول آمن</button>
                 <button class="btn btn-outline" id="biometric-login-btn" type="button" style="width:100%;justify-content:center;margin-top:10px;"><i class="fas fa-fingerprint"></i> دخول المطور ببصمة الجهاز</button>
                 <p id="biometric-login-help" style="color:#94a3b8;font-size:.75rem;margin:10px 0 0;">للمطور فقط: أدخل اسم المستخدم أعلاه ثم استخدم بصمة الجهاز أو Face ID أو Windows Hello أو PIN.</p>
                 <p class="login-alt-link"><a href="/developer.html">إعداد أول جهاز للمطور</a></p>
                 <div id="login-error" class="error-text" role="alert"></div>
             </form>
-            <p style="font-size:.72rem;color:#94a3b8;margin-top:16px;">تُحفظ الجلسة في Cookie آمن ولا تُخزّن كلمة المرور في المتصفح.</p>
+            <section id="totp-setup-panel" hidden style="margin-top:16px;text-align:center;">
+                <h3>إعداد تطبيق المصادقة</h3>
+                <p style="font-size:.82rem;color:#cbd5e1;">امسح الرمز بتطبيق Google Authenticator أو Microsoft Authenticator، ثم أدخل الرمز المكوّن من 6 أرقام.</p>
+                <img id="totp-setup-qr" alt="رمز QR لإعداد تطبيق المصادقة" style="width:190px;height:190px;background:#fff;padding:8px;border-radius:10px;margin:12px auto;">
+                <details style="font-size:.8rem;margin-bottom:12px;"><summary>إدخال المفتاح يدوياً</summary><code id="totp-manual-key" style="display:block;word-break:break-all;margin-top:8px;"></code></details>
+                <form id="totp-setup-form" autocomplete="off">
+                    <label for="totp-setup-code">رمز التحقق</label>
+                    <input class="form-control" id="totp-setup-code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" required>
+                    <button class="telegram-btn" type="submit" style="margin-top:10px;">تأكيد وربط التطبيق</button>
+                </form>
+                <div id="totp-setup-error" class="error-text" role="alert"></div>
+            </section>
+            <p style="font-size:.72rem;color:#94a3b8;margin-top:16px;">بعد الإعداد، سجّل الدخول بكلمة المرور ورمز التطبيق المؤقت.</p>
         </div>
     </div>
 
@@ -735,10 +748,15 @@
             const tbody = document.querySelector('#users-table tbody');
             if (!tbody) return;
             if (!users.length) { tbody.innerHTML = '<tr><td colspan="5" style="text-align:center;padding:30px;">لا توجد حسابات</td></tr>'; return; }
-            tbody.innerHTML = users.map(user => `<tr><td><strong>${escapeHtml(user.display_name)}</strong><br><small style="color:#94a3b8">${escapeHtml(user.username)}</small></td><td>${escapeHtml(user.role)}</td><td>${user.is_active ? '<span style="color:#4ade80">نشط</span>' : '<span style="color:#fca5a5">موقوف</span>'}</td><td>${user.last_login_at ? new Date(user.last_login_at).toLocaleString('ar-EG') : '—'}</td><td><button class="btn btn-xs ${user.is_active ? 'btn-danger' : 'btn-outline'} toggle-user" data-id="${user.id}" data-active="${user.is_active}">${user.is_active ? 'إيقاف' : 'تفعيل'}</button></td></tr>`).join('');
+            tbody.innerHTML = users.map(user => `<tr><td><strong>${escapeHtml(user.display_name)}</strong><br><small style="color:#94a3b8">${escapeHtml(user.username)}</small></td><td>${escapeHtml(user.role)}</td><td>${user.is_active ? '<span style="color:#4ade80">نشط</span>' : '<span style="color:#fca5a5">موقوف</span>'}</td><td>${user.last_login_at ? new Date(user.last_login_at).toLocaleString('ar-EG') : '—'}</td><td><button class="btn btn-xs ${user.is_active ? 'btn-danger' : 'btn-outline'} toggle-user" data-id="${user.id}" data-active="${user.is_active}">${user.is_active ? 'إيقاف' : 'تفعيل'}</button>${user.role === 'admin' ? ` <button class="btn btn-xs btn-outline reset-totp" data-id="${user.id}">إعادة ربط التطبيق</button>` : ''}</td></tr>`).join('');
             tbody.querySelectorAll('.toggle-user').forEach(button => button.addEventListener('click', async () => {
                 if (!confirm(button.dataset.active === 'true' ? 'إيقاف هذا الحساب؟' : 'تفعيل هذا الحساب؟')) return;
                 try { await apiFetch(`/api/users/${encodeURIComponent(button.dataset.id)}`, { method: 'PATCH', body: JSON.stringify({ is_active: button.dataset.active !== 'true' }) }); await loadUsersFromServer(); renderUsersTable(); showToast('تم تحديث الحساب.'); }
+                catch (error) { showToast(`❌ ${error.message}`); }
+            }));
+            tbody.querySelectorAll('.reset-totp').forEach(button => button.addEventListener('click', async () => {
+                if (!confirm('سيُطلب من هذا المدير ربط تطبيق المصادقة من جديد في تسجيل الدخول التالي. متابعة؟')) return;
+                try { await apiFetch(`/api/users/${encodeURIComponent(button.dataset.id)}`, { method: 'PATCH', body: JSON.stringify({ resetTotp: true }) }); await loadUsersFromServer(); renderUsersTable(); showToast('تمت إعادة ضبط تطبيق المصادقة.'); }
                 catch (error) { showToast(`❌ ${error.message}`); }
             }));
         }
@@ -1424,9 +1442,25 @@
             try {
                 const response = await fetch('/api/auth/login', {
                     method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ username: document.getElementById('login-username').value, password: document.getElementById('login-password').value })
+                    body: JSON.stringify({
+                        username: document.getElementById('login-username').value,
+                        password: document.getElementById('login-password').value,
+                        code: document.getElementById('login-totp-code').value
+                    })
                 });
                 const data = await response.json().catch(() => ({}));
+                if (data.totpSetupRequired) {
+                    document.getElementById('totp-setup-qr').src = data.qrCode;
+                    document.getElementById('totp-manual-key').textContent = data.manualKey;
+                    document.getElementById('totp-setup-panel').hidden = false;
+                    document.getElementById('totp-setup-code').focus();
+                    return;
+                }
+                if (data.totpRequired) {
+                    document.getElementById('login-totp-group').hidden = false;
+                    document.getElementById('login-totp-code').required = true;
+                    document.getElementById('login-totp-code').focus();
+                }
                 if (!response.ok) throw new Error(data.error || 'فشل تسجيل الدخول.');
                 await establishAuthenticatedSession(data.user);
                 showToast('تم تسجيل الدخول بأمان.');
@@ -1437,6 +1471,31 @@
                 button.disabled = false;
                 button.innerHTML = '<i class="fas fa-right-to-bracket"></i> دخول المالك بكلمة المرور';
             }
+        }
+
+        async function confirmTotpSetup(event) {
+            event.preventDefault();
+            const error = document.getElementById('totp-setup-error');
+            error.classList.remove('show');
+            const button = document.querySelector('#totp-setup-form button');
+            button.disabled = true;
+            try {
+                const response = await fetch('/api/auth/totp/confirm', {
+                    method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        username: document.getElementById('login-username').value,
+                        password: document.getElementById('login-password').value,
+                        code: document.getElementById('totp-setup-code').value
+                    })
+                });
+                const data = await response.json().catch(() => ({}));
+                if (!response.ok) throw new Error(data.error || 'تعذر ربط تطبيق المصادقة.');
+                await establishAuthenticatedSession(data.user);
+                showToast('تم ربط تطبيق المصادقة وتسجيل الدخول.');
+            } catch (exception) {
+                error.textContent = exception.message;
+                error.classList.add('show');
+            } finally { button.disabled = false; }
         }
 
         async function logout() {
@@ -1626,6 +1685,7 @@
             
             // Secure login
             document.getElementById('login-form')?.addEventListener('submit', login);
+            document.getElementById('totp-setup-form')?.addEventListener('submit', confirmTotpSetup);
             document.getElementById('resend-link')?.addEventListener('click', () => {
                 if(otpTimeLeft > 0) return;
                 clearInterval(otpTimer);
