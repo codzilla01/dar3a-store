@@ -193,8 +193,8 @@
             <form id="login-form" autocomplete="on" style="text-align:right;margin-top:24px;">
                 <div class="form-group"><label for="login-username">اسم المستخدم</label><input class="form-control" id="login-username" name="username" autocomplete="username" required minlength="3" maxlength="64"></div>
                 <div class="form-group"><label for="login-password">كلمة المرور</label><input class="form-control" id="login-password" name="password" type="password" autocomplete="current-password" required minlength="12" maxlength="128"></div>
-                <div class="form-group" id="login-totp-group"><label for="login-totp-code">رمز تطبيق المصادقة (6 أرقام)</label><input class="form-control" id="login-totp-code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" aria-describedby="login-totp-help"></div>
-                <p id="login-totp-help" style="color:#94a3b8;font-size:.75rem;margin:-8px 0 12px;">في أول دخول ستربط التطبيق عبر QR. بعد ذلك يلزم إدخال كلمة المرور والرمز معاً.</p>
+                <div class="form-group" id="login-totp-group" hidden><label for="login-totp-code">رمز تطبيق المصادقة (6 أرقام)</label><input class="form-control" id="login-totp-code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" aria-describedby="login-totp-help"></div>
+                <p id="login-totp-help" style="color:#94a3b8;font-size:.75rem;margin:-8px 0 12px;">أول دخول: أدخل كلمة المرور لبدء ربط التطبيق عبر QR؛ لن تُفتح اللوحة قبل تفعيل الرمز. بعد الإعداد، سيظهر حقل الرمز عند الدخول.</p>
                 <button class="telegram-btn" id="login-submit" type="submit"><i class="fas fa-right-to-bracket"></i> دخول بالمصادقة الثنائية</button>
                 <button class="btn btn-outline" id="biometric-login-btn" type="button" style="width:100%;justify-content:center;margin-top:10px;"><i class="fas fa-fingerprint"></i> دخول المطور ببصمة الجهاز</button>
                 <p id="biometric-login-help" style="color:#94a3b8;font-size:.75rem;margin:10px 0 0;">للمطور فقط: أدخل اسم المستخدم أعلاه ثم استخدم بصمة الجهاز أو Face ID أو Windows Hello أو PIN.</p>
