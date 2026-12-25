@@ -12,6 +12,7 @@ const crypto = require('node:crypto');
 const { isoCBOR } = require('@simplewebauthn/server/helpers');
 process.env.DEMO_ENROLLMENT_CODE = crypto.randomBytes(32).toString('hex');
 const app = require('../index');
+const demoDb = require('../fallback-db');
 let server;
 let baseUrl;
 
@@ -162,6 +163,35 @@ test('multiple Admin accounts enroll their own authenticator and must present a 
         assert.equal(authenticated.response.status, 200);
         assert.equal((await request('/api/dashboard', { headers: { Cookie: cookieFrom(authenticated.response) } })).response.status, 200);
     }
+});
+
+test('bootstrap Admin is forced to change the initial password before reaching the dashboard', async () => {
+    const username = 'first.owner';
+    const created = await post('/api/users', {
+        username, display_name: 'First Owner', role: 'admin', password: 'InitialOwnerPassword123!'
+    }, developerCookie);
+    assert.equal(created.response.status, 201);
+    enrollmentCodes.set(username, created.body.enrollmentCode);
+    await demoDb.updateUser(created.body.user.id, { must_change_password: true });
+    assert.equal((await demoDb.getUserById(created.body.user.id)).must_change_password, true);
+
+    const login = await loginAdmin(username, 'InitialOwnerPassword123!');
+    assert.equal(login.response.status, 200);
+    assert.equal(login.body.user.must_change_password, true);
+    const cookie = cookieFrom(login.response);
+    assert.equal((await request('/api/dashboard', { headers: { Cookie: cookie } })).response.status, 403);
+    const current = await request('/api/auth/me', { headers: { Cookie: cookie } });
+    assert.equal(current.response.status, 200);
+    assert.equal(current.body.user.must_change_password, true);
+
+    const changed = await request('/api/auth/change-password', {
+        method: 'POST', headers: { 'Content-Type': 'application/json', Cookie: cookie },
+        body: JSON.stringify({ currentPassword: 'InitialOwnerPassword123!', newPassword: 'ChangedOwnerPassword123!' })
+    });
+    assert.equal(changed.response.status, 200);
+    assert.equal(changed.body.user.must_change_password, false);
+    assert.equal((await request('/api/dashboard', { headers: { Cookie: cookie } })).response.status, 200);
+    assert.equal((await loginAdmin(username, 'ChangedOwnerPassword123!')).response.status, 200);
 });
 
 test('server calculates order total and ignores client supplied prices', async () => {

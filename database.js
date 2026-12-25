@@ -173,7 +173,7 @@ async function updateUserLogin(id) {
 
 async function listUsers() {
     const { data, error } = await client().from('admin_users')
-        .select('id, username, display_name, role, is_active, totp_enabled, created_at, updated_at, last_login_at')
+.select('id, username, display_name, role, is_active, must_change_password, totp_enabled, created_at, updated_at, last_login_at')
         .order('created_at', { ascending: false });
     throwIfError(error, 'تعذر جلب المستخدمين');
     return data || [];
@@ -185,15 +185,16 @@ async function createUser(user) {
         display_name: user.display_name,
         role: user.role,
         password_hash: user.password_hash,
-        is_active: true
-    }).select('id, username, display_name, role, is_active, totp_enabled, created_at, updated_at, last_login_at').single();
+        is_active: true,
+        must_change_password: user.must_change_password === true
+    }).select('id, username, display_name, role, is_active, must_change_password, totp_enabled, created_at, updated_at, last_login_at').single();
     throwIfError(error, 'تعذر إنشاء المستخدم');
     return data;
 }
 
 async function updateUser(id, changes) {
     const { data, error } = await client().from('admin_users').update({ ...changes, updated_at: new Date().toISOString() })
-        .eq('id', id).select('id, username, display_name, role, is_active, totp_enabled, created_at, updated_at, last_login_at').single();
+        .eq('id', id).select('id, username, display_name, role, is_active, must_change_password, totp_enabled, created_at, updated_at, last_login_at').single();
     throwIfError(error, 'تعذر تحديث المستخدم');
     return data;
 }

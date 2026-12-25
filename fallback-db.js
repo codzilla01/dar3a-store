@@ -74,6 +74,7 @@ function getProduct(id) { return store.products.find((product) => product.id ===
 
 module.exports = {
     configured: false,
+    withoutSecrets: safeUser,
     demoMode: true,
     async getProducts() { return copy(store.products); },
     async replaceAllProducts(products) {
@@ -123,7 +124,7 @@ module.exports = {
     async getUserById(id) { const item = store.users.find((user) => user.id === id); return item ? copy(item) : null; },
     async updateUserLogin(id) { const item = store.users.find((user) => user.id === id); if (item) item.last_login_at = now(); },
     async listUsers() { return store.users.map(safeUser); },
-    async createUser(user) { const item = { id: uid(), ...copy(user), is_active: true, totp_enabled: false, created_at: now(), updated_at: now(), last_login_at: null }; store.users.push(item); return safeUser(item); },
+    async createUser(user) { const item = { id: uid(), ...copy(user), is_active: true, must_change_password: user.must_change_password === true, totp_enabled: false, created_at: now(), updated_at: now(), last_login_at: null }; store.users.push(item); return safeUser(item); },
     async updateUser(id, changes) { const item = store.users.find((user) => user.id === id); if (!item) throw new Error('المستخدم غير موجود'); Object.assign(item, copy(changes), { updated_at: now() }); return safeUser(item); },
     async issueEnrollment(userId, digest, expiresAt) {
         enrollmentGrants.set(userId, { code_hash: digest, expires_at: expiresAt });

@@ -324,6 +324,9 @@ async function requireAuth(req, res, next) {
         const user = await db.getUserById(payload.sub);
         if (!user || !user.is_active || user.role !== payload.role) throw publicError('الجلسة غير صالحة.', 401);
         if (user.role === 'admin' && (payload.totpVerified !== true || !user.totp_enabled)) throw publicError('سجّل الدخول مجدداً بكلمة المرور ورمز تطبيق المصادقة.', 401);
+        const allowedDuringPasswordChange = (req.method === 'POST' && req.path === '/api/auth/change-password') ||
+            (req.method === 'GET' && req.path === '/api/auth/me');
+        if (user.must_change_password && !allowedDuringPasswordChange) throw publicError('غيّر كلمة المرور المؤقتة قبل استخدام لوحة الإدارة.', 403);
         // Legacy password-only developer sessions must not survive this policy change.
         if (user.role === 'developer') {
             const device = payload.credentialId && await db.getWebAuthnCredential(payload.credentialId);
@@ -624,8 +627,10 @@ app.post('/api/auth/change-password', requireAuth, async (req, res, next) => {
         if (await bcrypt.compare(newPassword, user.password_hash)) {
             throw publicError('اختر كلمة مرور جديدة مختلفة عن الحالية.');
         }
-        await db.updateUser(req.user.id, { password_hash: await bcrypt.hash(newPassword, 12) });
-        res.json({ success: true, message: 'تم تغيير كلمة المرور بنجاح.' });
+        const updated = await db.updateUser(req.user.id, {
+            password_hash: await bcrypt.hash(newPassword, 12), must_change_password: false
+        });
+        res.json({ success: true, user: updated, message: 'تم تغيير كلمة المرور بنجاح.' });
     } catch (error) { next(error); }
 });
 app.post('/api/auth/logout', (req, res) => {
