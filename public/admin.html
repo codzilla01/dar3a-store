@@ -194,16 +194,28 @@
                 <div class="form-group"><label for="login-username">اسم المستخدم</label><input class="form-control" id="login-username" name="username" autocomplete="username" required minlength="3" maxlength="64"></div>
                 <div class="form-group"><label for="login-password">كلمة المرور</label><input class="form-control" id="login-password" name="password" type="password" autocomplete="current-password" required minlength="12" maxlength="128"></div>
                 <div class="form-group" id="login-totp-group" hidden><label for="login-totp-code">رمز تطبيق المصادقة (6 أرقام)</label><input class="form-control" id="login-totp-code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" aria-describedby="login-totp-help"></div>
-                <p id="login-totp-help" style="color:#94a3b8;font-size:.75rem;margin:-8px 0 12px;">أول دخول: أدخل كلمة المرور لبدء ربط التطبيق عبر QR؛ لن تُفتح اللوحة قبل تفعيل الرمز. بعد الإعداد، سيظهر حقل الرمز عند الدخول.</p>
+                <p id="login-totp-help" style="color:#94a3b8;font-size:.75rem;margin:-8px 0 12px;">بعد ربط تطبيق المصادقة، يلزم إدخال كلمة المرور والرمز معاً.</p>
                 <button class="telegram-btn" id="login-submit" type="submit"><i class="fas fa-right-to-bracket"></i> دخول بالمصادقة الثنائية</button>
                 <button class="btn btn-outline" id="biometric-login-btn" type="button" style="width:100%;justify-content:center;margin-top:10px;"><i class="fas fa-fingerprint"></i> دخول المطور ببصمة الجهاز</button>
                 <p id="biometric-login-help" style="color:#94a3b8;font-size:.75rem;margin:10px 0 0;">للمطور فقط: أدخل اسم المستخدم أعلاه ثم استخدم بصمة الجهاز أو Face ID أو Windows Hello أو PIN.</p>
+                <p class="login-alt-link"><button type="button" id="open-totp-setup" style="border:0;background:none;color:#93c5fd;font-weight:600;text-decoration:underline;cursor:pointer;">أول دخول؟ إعداد التطبيق برمز لمرة واحدة</button></p>
                 <p class="login-alt-link"><a href="/developer.html">إعداد أول جهاز للمطور</a></p>
                 <div id="login-error" class="error-text" role="alert"></div>
             </form>
+            <section id="totp-enrollment-panel" hidden style="margin-top:16px;text-align:right;">
+                <h3 style="text-align:center;">إعداد المصادقة الثنائية لأول مرة</h3>
+                <p style="font-size:.82rem;color:#cbd5e1;">أدخل اسم المستخدم ورمز الإعداد لمرة واحدة الذي سلّمه لك المطوّر. سيظهر QR فور التحقق من الرمز، دون الحاجة لكلمة المرور.</p>
+                <form id="totp-enrollment-form" autocomplete="off">
+                    <div class="form-group"><label for="totp-enrollment-username">اسم المستخدم</label><input class="form-control" id="totp-enrollment-username" required minlength="3" maxlength="64" autocomplete="username"></div>
+                    <div class="form-group"><label for="totp-enrollment-code">رمز الإعداد لمرة واحدة</label><input class="form-control" id="totp-enrollment-code" required minlength="64" maxlength="64" pattern="[a-f0-9]{64}" autocomplete="one-time-code"></div>
+                    <button class="telegram-btn" type="submit">تحقق واعرض QR</button>
+                    <button class="btn btn-outline" id="back-to-login" type="button" style="width:100%;justify-content:center;margin-top:8px;">العودة لتسجيل الدخول</button>
+                </form>
+                <div id="totp-enrollment-error" class="error-text" role="alert"></div>
+            </section>
             <section id="totp-setup-panel" hidden style="margin-top:16px;text-align:center;">
                 <h3>إعداد تطبيق المصادقة</h3>
-                <p style="font-size:.82rem;color:#cbd5e1;">امسح الرمز بتطبيق Google Authenticator أو Microsoft Authenticator، ثم أدخل الرمز المكوّن من 6 أرقام.</p>
+                <p style="font-size:.82rem;color:#cbd5e1;">امسح الرمز بتطبيق Google Authenticator أو Microsoft Authenticator، ثم أدخل الرمز المكوّن من 6 أرقام لتفعيل التطبيق. بعدها سجّل الدخول بكلمة المرور والرمز.</p>
                 <img id="totp-setup-qr" alt="رمز QR لإعداد تطبيق المصادقة" style="width:190px;height:190px;background:#fff;padding:8px;border-radius:10px;margin:12px auto;">
                 <details style="font-size:.8rem;margin-bottom:12px;"><summary>إدخال المفتاح يدوياً</summary><code id="totp-manual-key" style="display:block;word-break:break-all;margin-top:8px;"></code></details>
                 <form id="totp-setup-form" autocomplete="off">
@@ -301,6 +313,11 @@
                     <div class="form-group"><label>كلمة المرور *</label><input class="form-control" id="new-user-password" type="password" required minlength="12" maxlength="128" autocomplete="new-password"></div>
                     <div class="form-group"><button class="btn btn-primary" type="submit"><i class="fas fa-user-plus"></i> إنشاء حساب</button></div>
                 </form>
+                <div id="admin-enrollment-code-panel" hidden role="status" style="padding:16px;margin-bottom:20px;border:1px solid rgba(59,130,246,.45);border-radius:12px;background:rgba(59,130,246,.1);">
+                    <strong>رمز إعداد Admin لمرة واحدة</strong>
+                    <p style="margin:6px 0;color:#cbd5e1;font-size:.82rem;">أرسله للمدير عبر قناة آمنة. صالح لمدة 24 ساعة، ويُستخدم لعرض QR مرة الإعداد فقط.</p>
+                    <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;"><code id="admin-enrollment-code" style="direction:ltr;overflow-wrap:anywhere;"></code><button type="button" id="copy-admin-enrollment-code" class="btn btn-xs btn-outline">نسخ الرمز</button></div>
+                </div>
                 <div class="table-container"><table id="users-table"><thead><tr><th>المستخدم</th><th>الدور</th><th>الحالة</th><th>آخر دخول</th><th>إجراء</th></tr></thead><tbody></tbody></table></div>
             </div>
 
@@ -566,6 +583,7 @@
         let otpTimeLeft = 0;
         let currentChallengeToken = null;
         let sessionToken = null;
+        let totpEnrollmentContext = null;
 
         let siteSettings = {
             name: 'Dar3a Store', tagline: 'أفلام • مسلسلات • برامج • ألعاب',
@@ -745,6 +763,12 @@
             try { users = await apiFetch('/api/users'); return true; }
             catch (error) { console.error('Failed to load users:', error); users = []; return false; }
         }
+        function showAdminEnrollmentCode(code) {
+            if (!code) return;
+            document.getElementById('admin-enrollment-code').textContent = code;
+            document.getElementById('admin-enrollment-code-panel').hidden = false;
+            document.getElementById('admin-enrollment-code-panel').scrollIntoView({ behavior: 'smooth', block: 'center' });
+        }
         function renderUsersTable() {
             const tbody = document.querySelector('#users-table tbody');
             if (!tbody) return;
@@ -757,7 +781,7 @@
             }));
             tbody.querySelectorAll('.reset-totp').forEach(button => button.addEventListener('click', async () => {
                 if (!confirm('سيُطلب من هذا المدير ربط تطبيق المصادقة من جديد في تسجيل الدخول التالي. متابعة؟')) return;
-                try { await apiFetch(`/api/users/${encodeURIComponent(button.dataset.id)}`, { method: 'PATCH', body: JSON.stringify({ resetTotp: true }) }); await loadUsersFromServer(); renderUsersTable(); showToast('تمت إعادة ضبط تطبيق المصادقة.'); }
+                try { const result = await apiFetch(`/api/users/${encodeURIComponent(button.dataset.id)}`, { method: 'PATCH', body: JSON.stringify({ resetTotp: true }) }); await loadUsersFromServer(); renderUsersTable(); showAdminEnrollmentCode(result.enrollmentCode); showToast('تمت إعادة ضبط التطبيق. انسخ رمز الإعداد وسلّمه للمدير بأمان.'); }
                 catch (error) { showToast(`❌ ${error.message}`); }
             }));
         }
@@ -1433,6 +1457,40 @@
             finally { button.disabled = false; button.innerHTML = '<i class="fas fa-fingerprint"></i> دخول المطور ببصمة الجهاز'; }
         }
 
+        function openTotpEnrollment(username = '') {
+            document.getElementById('login-form').hidden = true;
+            document.getElementById('totp-enrollment-panel').hidden = false;
+            if (username) document.getElementById('totp-enrollment-username').value = username;
+            document.getElementById('totp-enrollment-code').focus();
+        }
+
+        async function beginTotpSetup(event) {
+            event.preventDefault();
+            const error = document.getElementById('totp-enrollment-error');
+            error.classList.remove('show');
+            const button = event.submitter || document.querySelector('#totp-enrollment-form button');
+            button.disabled = true;
+            try {
+                const username = document.getElementById('totp-enrollment-username').value.trim();
+                const enrollmentCode = document.getElementById('totp-enrollment-code').value.trim();
+                const response = await fetch('/api/auth/totp/setup', {
+                    method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ username, enrollmentCode })
+                });
+                const data = await response.json().catch(() => ({}));
+                if (!response.ok) throw new Error(data.error || 'تعذر التحقق من رمز الإعداد.');
+                totpEnrollmentContext = { username, enrollmentCode };
+                document.getElementById('totp-enrollment-panel').hidden = true;
+                document.getElementById('totp-setup-qr').src = data.qrCode;
+                document.getElementById('totp-manual-key').textContent = data.manualKey;
+                document.getElementById('totp-setup-panel').hidden = false;
+                document.getElementById('totp-setup-code').focus();
+            } catch (exception) {
+                error.textContent = exception.message;
+                error.classList.add('show');
+            } finally { button.disabled = false; }
+        }
+
         async function login(event) {
             event.preventDefault();
             const button = document.getElementById('login-submit');
@@ -1450,12 +1508,10 @@
                     })
                 });
                 const data = await response.json().catch(() => ({}));
-                if (data.totpSetupRequired) {
-                    document.getElementById('login-form').hidden = true;
-                    document.getElementById('totp-setup-qr').src = data.qrCode;
-                    document.getElementById('totp-manual-key').textContent = data.manualKey;
-                    document.getElementById('totp-setup-panel').hidden = false;
-                    document.getElementById('totp-setup-code').focus();
+                if (data.enrollmentRequired) {
+                    error.textContent = data.error;
+                    error.classList.add('show');
+                    openTotpEnrollment(document.getElementById('login-username').value.trim());
                     return;
                 }
                 if (data.totpRequired) {
@@ -1482,18 +1538,31 @@
             const button = document.querySelector('#totp-setup-form button');
             button.disabled = true;
             try {
+                if (!totpEnrollmentContext) throw new Error('انتهت جلسة الإعداد. ابدأ العملية برمز إعداد جديد.');
                 const response = await fetch('/api/auth/totp/confirm', {
                     method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify({
-                        username: document.getElementById('login-username').value,
-                        password: document.getElementById('login-password').value,
+                        username: totpEnrollmentContext.username,
+                        enrollmentCode: totpEnrollmentContext.enrollmentCode,
                         code: document.getElementById('totp-setup-code').value
                     })
                 });
                 const data = await response.json().catch(() => ({}));
                 if (!response.ok) throw new Error(data.error || 'تعذر ربط تطبيق المصادقة.');
-                await establishAuthenticatedSession(data.user);
-                showToast('تم ربط تطبيق المصادقة وتسجيل الدخول.');
+                totpEnrollmentContext = null;
+                document.getElementById('totp-setup-panel').hidden = true;
+                document.getElementById('totp-setup-qr').removeAttribute('src');
+                document.getElementById('totp-manual-key').textContent = '';
+                document.getElementById('totp-enrollment-code').value = '';
+                document.getElementById('totp-setup-code').value = '';
+                document.getElementById('login-form').hidden = false;
+                document.getElementById('login-username').value = document.getElementById('totp-enrollment-username').value.trim();
+                document.getElementById('login-password').value = '';
+                document.getElementById('login-totp-group').hidden = false;
+                document.getElementById('login-totp-code').required = true;
+                document.getElementById('login-totp-code').value = '';
+                document.getElementById('login-password').focus();
+                showToast(data.message || 'تم تفعيل التطبيق. سجّل الدخول بكلمة المرور والرمز.');
             } catch (exception) {
                 error.textContent = exception.message;
                 error.classList.add('show');
@@ -1567,8 +1636,10 @@
             document.getElementById('user-form')?.addEventListener('submit', async event => {
                 event.preventDefault();
                 try {
-                    await apiFetch('/api/users', { method: 'POST', body: JSON.stringify({ username: document.getElementById('new-user-username').value, display_name: document.getElementById('new-user-name').value, role: document.getElementById('new-user-role').value, password: document.getElementById('new-user-password').value }) });
-                    event.target.reset(); await loadUsersFromServer(); renderUsersTable(); showToast('تم إنشاء الحساب بنجاح.');
+                    const result = await apiFetch('/api/users', { method: 'POST', body: JSON.stringify({ username: document.getElementById('new-user-username').value, display_name: document.getElementById('new-user-name').value, role: document.getElementById('new-user-role').value, password: document.getElementById('new-user-password').value }) });
+                    event.target.reset(); await loadUsersFromServer(); renderUsersTable();
+                    if (result.enrollmentCode) { showAdminEnrollmentCode(result.enrollmentCode); showToast('تم إنشاء الحساب. انسخ رمز الإعداد وسلّمه للمدير بأمان.'); }
+                    else showToast('تم إنشاء الحساب بنجاح.');
                 } catch (error) { showToast(`❌ ${error.message}`); }
             });
 
@@ -1687,7 +1758,17 @@
             
             // Secure login
             document.getElementById('login-form')?.addEventListener('submit', login);
+            document.getElementById('open-totp-setup')?.addEventListener('click', () => openTotpEnrollment(document.getElementById('login-username').value.trim()));
+            document.getElementById('back-to-login')?.addEventListener('click', () => {
+                document.getElementById('totp-enrollment-panel').hidden = true;
+                document.getElementById('login-form').hidden = false;
+            });
+            document.getElementById('totp-enrollment-form')?.addEventListener('submit', beginTotpSetup);
             document.getElementById('totp-setup-form')?.addEventListener('submit', confirmTotpSetup);
+            document.getElementById('copy-admin-enrollment-code')?.addEventListener('click', async () => {
+                try { await navigator.clipboard.writeText(document.getElementById('admin-enrollment-code').textContent); showToast('تم نسخ رمز الإعداد. أرسله بأمان للمدير.'); }
+                catch { showToast('تعذر النسخ تلقائياً؛ انسخ الرمز يدوياً.'); }
+            });
             document.getElementById('resend-link')?.addEventListener('click', () => {
                 if(otpTimeLeft > 0) return;
                 clearInterval(otpTimer);

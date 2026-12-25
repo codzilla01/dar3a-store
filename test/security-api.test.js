@@ -54,20 +54,24 @@ const post = (path, body, Cookie = '') => request(path, {
     method: 'POST', headers: { 'Content-Type': 'application/json', Cookie }, body: JSON.stringify(body)
 });
 const totpSecrets = new Map();
+const enrollmentCodes = new Map();
 async function loginAdmin(username, password) {
-    let result = await post('/api/auth/login', { username, password });
-    if (result.body.totpSetupRequired) {
-        const secret = result.body.manualKey;
-        const code = require('otplib').generateSync({ secret });
-        result = await post('/api/auth/totp/confirm', { username, password, code });
-        assert.equal(result.response.status, 200);
+    if (!totpSecrets.has(username)) {
+        const enrollmentCode = enrollmentCodes.get(username);
+        assert.ok(enrollmentCode, `missing one-time enrollment code for ${username}`);
+        const setup = await post('/api/auth/totp/setup', { username, enrollmentCode });
+        assert.equal(setup.response.status, 200);
+        const secret = setup.body.manualKey;
+        const confirmed = await post('/api/auth/totp/confirm', {
+            username, enrollmentCode, code: require('otplib').generateSync({ secret })
+        });
+        assert.equal(confirmed.response.status, 200);
+        assert.equal(cookieFrom(confirmed.response), '');
         totpSecrets.set(username, secret);
-        return result;
     }
-    if (result.body.totpRequired) {
-        result = await post('/api/auth/login', { username, password, code: require('otplib').generateSync({ secret: totpSecrets.get(username) }) });
-    }
-    return result;
+    return post('/api/auth/login', {
+        username, password, code: require('otplib').generateSync({ secret: totpSecrets.get(username) })
+    });
 }
 
 async function enrollAndAuthenticateDeveloper() {
@@ -133,15 +137,21 @@ test('multiple Admin accounts enroll their own authenticator and must present a 
             username, display_name: username, role: 'admin', password: 'SecureAdminPassword123!'
         }, developerCookie);
         assert.equal(created.response.status, 201);
-        const initial = await post('/api/auth/login', { username, password: 'SecureAdminPassword123!' });
-        assert.equal(initial.body.totpSetupRequired, true);
-        assert.equal(cookieFrom(initial.response), '');
-        const secret = initial.body.manualKey;
-        const invalid = await post('/api/auth/totp/confirm', { username, password: 'SecureAdminPassword123!', code: 'ABCDEF' });
+        enrollmentCodes.set(username, created.body.enrollmentCode);
+        const passwordOnly = await post('/api/auth/login', { username, password: 'SecureAdminPassword123!' });
+        assert.equal(passwordOnly.response.status, 403);
+        assert.equal(passwordOnly.body.enrollmentRequired, true);
+        assert.equal(cookieFrom(passwordOnly.response), '');
+        const setup = await post('/api/auth/totp/setup', { username, enrollmentCode: created.body.enrollmentCode });
+        assert.equal(setup.response.status, 200);
+        assert.ok(setup.body.qrCode.startsWith('data:image/png;base64,'));
+        const secret = setup.body.manualKey;
+        const invalid = await post('/api/auth/totp/confirm', { username, enrollmentCode: created.body.enrollmentCode, code: 'ABCDEF' });
         assert.equal(invalid.response.status, 401);
         const code = require('otplib').generateSync({ secret });
-        const enrolled = await post('/api/auth/totp/confirm', { username, password: 'SecureAdminPassword123!', code });
+        const enrolled = await post('/api/auth/totp/confirm', { username, enrollmentCode: created.body.enrollmentCode, code });
         assert.equal(enrolled.response.status, 200);
+        assert.equal(cookieFrom(enrolled.response), '');
         const missingCode = await post('/api/auth/login', { username, password: 'SecureAdminPassword123!' });
         assert.equal(missingCode.response.status, 401);
         assert.equal(missingCode.body.totpRequired, true);
@@ -173,6 +183,7 @@ test('developer controls subscriptions while Admin manages the store and changes
         body: JSON.stringify({ username: 'store.admin', display_name: 'Store Admin', role: 'admin', password: 'AdminPassword123!' })
     });
     assert.equal(user.response.status, 201);
+    enrollmentCodes.set('store.admin', user.body.enrollmentCode);
 
     const adminLogin = await loginAdmin('store.admin', 'AdminPassword123!');
     const adminCookie = cookieFrom(adminLogin.response);
@@ -247,6 +258,7 @@ test('WebAuthn device login is limited to Developer and issues a short-lived cer
         body: JSON.stringify({ username: 'biometric.admin', display_name: 'Biometric Admin', role: 'admin', password: 'BiometricAdminPassword123!' })
     });
     assert.equal(createAdmin.response.status, 201);
+    enrollmentCodes.set('biometric.admin', createAdmin.body.enrollmentCode);
     const adminLogin = await loginAdmin('biometric.admin', 'BiometricAdminPassword123!');
     const adminCookie = cookieFrom(adminLogin.response);
     const adminRegistration = await request('/api/auth/webauthn/register/options', {
