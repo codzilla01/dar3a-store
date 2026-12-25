@@ -31,6 +31,7 @@ if (!process.env.SUPABASE_URL?.trim() || !process.env.SUPABASE_SERVICE_KEY?.trim
         display_name: displayName.slice(0, 100),
         role: 'admin',
         password_hash: await bcrypt.hash(password, 12),
+        must_change_password: true,
         is_active: true,
         totp_secret: null,
         totp_pending_secret: null,

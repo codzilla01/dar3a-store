@@ -225,6 +225,17 @@
                 </form>
                 <div id="totp-setup-error" class="error-text" role="alert"></div>
             </section>
+            <section id="force-change-password-panel" hidden style="margin-top:16px;text-align:right;">
+                <h3 style="text-align:center;">غيّر كلمة المرور المؤقتة</h3>
+                <p style="font-size:.82rem;color:#cbd5e1;">لأمان الحساب، يجب تعيين كلمة مرور جديدة قبل فتح لوحة الإدارة.</p>
+                <form id="force-change-password-form" autocomplete="off">
+                    <div class="form-group"><label for="force-current-password">كلمة المرور المؤقتة الحالية</label><input class="form-control" id="force-current-password" type="password" required autocomplete="current-password"></div>
+                    <div class="form-group"><label for="force-new-password">كلمة المرور الجديدة</label><input class="form-control" id="force-new-password" type="password" required minlength="12" maxlength="128" autocomplete="new-password"></div>
+                    <div class="form-group"><label for="force-confirm-password">تأكيد كلمة المرور الجديدة</label><input class="form-control" id="force-confirm-password" type="password" required minlength="12" maxlength="128" autocomplete="new-password"></div>
+                    <button class="telegram-btn" type="submit">حفظ كلمة المرور وفتح اللوحة</button>
+                </form>
+                <div id="force-change-password-error" class="error-text" role="alert"></div>
+            </section>
             <p style="font-size:.72rem;color:#94a3b8;margin-top:16px;">بعد الإعداد، سجّل الدخول بكلمة المرور ورمز التطبيق المؤقت.</p>
         </div>
     </div>
@@ -1358,6 +1369,7 @@
                 currentUser = data.user;
                 if (!['developer', 'admin'].includes(currentUser.role)) throw new Error('هذا الحساب لا يملك صلاحية لوحة الإدارة.');
                 sessionToken = 'cookie-session';
+                if (currentUser.must_change_password) { showForcedPasswordChange(); return true; }
                 applyRoleAccess();
                 document.getElementById('login-overlay').classList.add('hidden');
                 document.getElementById('user-info-sidebar').style.display = 'flex';
@@ -1369,11 +1381,30 @@
             }
         }
 
+        function showForcedPasswordChange(initialPassword = '') {
+            document.getElementById('login-form').hidden = true;
+            document.getElementById('totp-enrollment-panel').hidden = true;
+            document.getElementById('totp-setup-panel').hidden = true;
+            document.getElementById('force-change-password-panel').hidden = false;
+            if (initialPassword) document.getElementById('force-current-password').value = initialPassword;
+            document.getElementById('force-new-password').focus();
+        }
+
         async function establishAuthenticatedSession(user) {
             if (!['developer', 'admin'].includes(user.role)) {
                 await fetch('/api/auth/logout', { method: 'POST', credentials: 'same-origin' });
                 throw new Error('هذا الحساب لا يملك صلاحية لوحة الإدارة.');
             }
+            if (user.must_change_password) {
+                currentUser = user;
+                sessionToken = 'cookie-session';
+                const initialPassword = document.getElementById('login-password').value;
+                document.getElementById('login-password').value = '';
+                document.getElementById('login-overlay').classList.remove('hidden');
+                showForcedPasswordChange(initialPassword);
+                return;
+            }
+            document.getElementById('force-change-password-panel').hidden = true;
             currentUser = user;
             sessionToken = 'cookie-session';
             applyRoleAccess();
@@ -1565,6 +1596,33 @@
                 showToast(data.message || 'تم تفعيل التطبيق. سجّل الدخول بكلمة المرور والرمز.');
             } catch (exception) {
                 error.textContent = exception.message;
+                error.classList.add('show');
+            } finally { button.disabled = false; }
+        }
+
+        async function forceChangePassword(event) {
+            event.preventDefault();
+            const error = document.getElementById('force-change-password-error');
+            error.classList.remove('show');
+            const currentPassword = document.getElementById('force-current-password').value;
+            const newPassword = document.getElementById('force-new-password').value;
+            const confirmPassword = document.getElementById('force-confirm-password').value;
+            if (newPassword !== confirmPassword) {
+                error.textContent = 'تأكيد كلمة المرور الجديدة غير مطابق.';
+                error.classList.add('show');
+                return;
+            }
+            const button = document.querySelector('#force-change-password-form button');
+            button.disabled = true;
+            try {
+                const result = await apiFetch('/api/auth/change-password', {
+                    method: 'POST', body: JSON.stringify({ currentPassword, newPassword })
+                });
+                document.getElementById('force-change-password-form').reset();
+                await establishAuthenticatedSession(result.user);
+                showToast('تم تغيير كلمة المرور وفتح لوحة الإدارة.');
+            } catch (exception) {
+                error.textContent = exception.message || 'تعذر تغيير كلمة المرور.';
                 error.classList.add('show');
             } finally { button.disabled = false; }
         }
@@ -1765,6 +1823,7 @@
             });
             document.getElementById('totp-enrollment-form')?.addEventListener('submit', beginTotpSetup);
             document.getElementById('totp-setup-form')?.addEventListener('submit', confirmTotpSetup);
+            document.getElementById('force-change-password-form')?.addEventListener('submit', forceChangePassword);
             document.getElementById('copy-admin-enrollment-code')?.addEventListener('click', async () => {
                 try { await navigator.clipboard.writeText(document.getElementById('admin-enrollment-code').textContent); showToast('تم نسخ رمز الإعداد. أرسله بأمان للمدير.'); }
                 catch { showToast('تعذر النسخ تلقائياً؛ انسخ الرمز يدوياً.'); }
@@ -1841,6 +1900,7 @@
                 document.getElementById('login-overlay').classList.remove('hidden');
                 document.getElementById('user-info-sidebar').style.display = 'none';
             } else {
+                if (currentUser?.must_change_password) return;
                 await loadSettingsFromServer();
                 await refreshAll();
                 applyAllSettings();

@@ -83,6 +83,7 @@ create table if not exists public.admin_users (
     role text not null check (role in ('developer', 'admin')),
     password_hash text not null,
     is_active boolean not null default true,
+    must_change_password boolean not null default false,
     totp_secret text,
     totp_pending_secret text,
     totp_enabled boolean not null default false,
@@ -90,6 +91,7 @@ create table if not exists public.admin_users (
     created_at timestamptz not null default now(),
     updated_at timestamptz not null default now()
 );
+alter table public.admin_users add column if not exists must_change_password boolean not null default false;
 alter table public.admin_users add column if not exists totp_secret text;
 alter table public.admin_users add column if not exists totp_pending_secret text;
 alter table public.admin_users add column if not exists totp_enabled boolean not null default false;
