@@ -80,6 +80,18 @@ function decryptTotpSecret(value) {
     return Buffer.concat([decipher.update(Buffer.from(encrypted, 'base64url')), decipher.final()]).toString('utf8');
 }
 
+async function createEnrollmentCode(userId) {
+    const code = crypto.randomBytes(32).toString('hex');
+    const digest = crypto.createHash('sha256').update(code).digest('hex');
+    const expiresAt = new Date(Date.now() + 24 * 60 * 60_000).toISOString();
+    await db.issueEnrollment(userId, digest, expiresAt);
+    return code;
+}
+
+function enrollmentDigest(code) {
+    return crypto.createHash('sha256').update(code).digest('hex');
+}
+
 function ensureConfigured(req, res, next) {
     if (!db.configured && !allowDemoMode) {
         return next(publicError('الخدمة غير مهيأة بعد: إعدادات Supabase ناقصة. أضف SUPABASE_URL وSUPABASE_SERVICE_KEY في إعدادات المشروع على Vercel، ثم أعد النشر. بعد ذلك أنشئ أول حساب مالك بالأمر npm run bootstrap-owner.', 503));
@@ -391,8 +403,8 @@ app.post('/api/license/verify', publicWriteLimiter, async (req, res, next) => {
     } catch (error) { next(error); }
 });
 
-// Owner password + per-account authenticator code. First successful password
-// login enrolls an authenticator before issuing any dashboard session.
+// Admin sign-in requires password + authenticator code. Initial authenticator
+// setup uses a separate one-time grant issued by a Developer/operator.
 app.post('/api/auth/login', authLimiter, async (req, res, next) => {
     try {
         const username = canonicalUsername(req.body.username);
@@ -402,11 +414,10 @@ app.post('/api/auth/login', authLimiter, async (req, res, next) => {
         if (!valid) throw publicError('اسم المستخدم أو كلمة المرور غير صحيحين.', 401);
 
         if (!user.totp_enabled || !user.totp_secret) {
-            const pending = user.totp_pending_secret ? decryptTotpSecret(user.totp_pending_secret) : generateSecret();
-            if (!user.totp_pending_secret) await db.updateUser(user.id, { totp_pending_secret: encryptTotpSecret(pending) });
-            const uri = generateURI({ issuer: 'Dar3a Store', label: `${user.display_name} (${user.username})`, secret: pending });
-            res.set('Cache-Control', 'no-store');
-            return res.json({ success: false, totpSetupRequired: true, qrCode: await QRCode.toDataURL(uri), manualKey: pending, message: 'امسح رمز QR بتطبيق المصادقة ثم أدخل الرمز الظاهر فيه لإكمال الإعداد.' });
+            return res.status(403).json({
+                error: 'هذا الحساب لم يفعّل تطبيق المصادقة بعد. ابدأ الإعداد برمز التفعيل لمرة واحدة.',
+                enrollmentRequired: true
+            });
         }
 
         const token = String(req.body.code || '').replace(/\s/g, '');
@@ -420,14 +431,34 @@ app.post('/api/auth/login', authLimiter, async (req, res, next) => {
     } catch (error) { next(error); }
 });
 
+app.post('/api/auth/totp/setup', authLimiter, async (req, res, next) => {
+    try {
+        const username = canonicalUsername(req.body.username);
+        const enrollmentCode = String(req.body.enrollmentCode || '');
+        if (!/^[a-f0-9]{64}$/.test(enrollmentCode)) throw publicError('رمز الإعداد غير صالح أو منتهي.', 401);
+        const user = await db.getUserByUsername(username);
+        if (!user?.is_active || user.role !== 'admin' || user.totp_enabled ||
+            !await db.checkEnrollment(user.id, enrollmentDigest(enrollmentCode))) {
+            throw publicError('رمز الإعداد غير صالح أو منتهي، أو أن المصادقة مفعّلة بالفعل.', 401);
+        }
+        const pending = user.totp_pending_secret ? decryptTotpSecret(user.totp_pending_secret) : generateSecret();
+        if (!user.totp_pending_secret) await db.updateUser(user.id, { totp_pending_secret: encryptTotpSecret(pending) });
+        const uri = generateURI({ issuer: 'Dar3a Store', label: `${user.display_name} (${user.username})`, secret: pending });
+        res.set('Cache-Control', 'no-store');
+        res.json({ success: true, qrCode: await QRCode.toDataURL(uri), manualKey: pending });
+    } catch (error) { next(error); }
+});
+
 app.post('/api/auth/totp/confirm', authLimiter, async (req, res, next) => {
     try {
         const username = canonicalUsername(req.body.username);
-        const password = String(req.body.password || '');
+        const enrollmentCode = String(req.body.enrollmentCode || '');
         const token = String(req.body.code || '').replace(/\s/g, '');
         const user = await db.getUserByUsername(username);
-        const valid = user?.role === 'admin' && user.is_active && password && await bcrypt.compare(password, user.password_hash);
-        if (!valid || !user.totp_pending_secret || user.totp_enabled) throw publicError('تعذر تأكيد إعداد التطبيق. أعد تسجيل الدخول وحاول مجدداً.', 401);
+        if (!user?.is_active || user.role !== 'admin' || user.totp_enabled || !user.totp_pending_secret ||
+            !/^[a-f0-9]{64}$/.test(enrollmentCode) || !await db.checkEnrollment(user.id, enrollmentDigest(enrollmentCode))) {
+            throw publicError('تعذر تأكيد الإعداد. أعد طلب رمز إعداد جديد من المطور.', 401);
+        }
         const secret = decryptTotpSecret(user.totp_pending_secret);
         const verified = /^\d{6}$/.test(token) ? verifySync({ token, secret }) : { valid: false };
         if (!verified.valid) throw publicError('الرمز غير صحيح. تأكد من وقت الهاتف وحاول بالرمز الحالي.', 401);
@@ -435,10 +466,8 @@ app.post('/api/auth/totp/confirm', authLimiter, async (req, res, next) => {
             totp_secret: encryptTotpSecret(secret), totp_pending_secret: null,
             totp_enabled: true
         });
-        await db.updateUserLogin(user.id);
-        const authenticatedUser = await db.getUserById(user.id);
-        res.cookie('dar3a_session', signSession(authenticatedUser), sessionCookieOptions());
-        res.json({ success: true, user: db.withoutSecrets ? db.withoutSecrets(authenticatedUser) : { id: user.id, username: user.username, role: user.role, display_name: user.display_name } });
+        await db.checkEnrollment(user.id, enrollmentDigest(enrollmentCode), true);
+        res.json({ success: true, message: 'تم تفعيل التطبيق. سجّل الدخول الآن بكلمة المرور ورمز المصادقة.' });
     } catch (error) { next(error); }
 });
 function isDeviceBound(credential) {
@@ -670,7 +699,8 @@ app.post('/api/users', requireAuth, requireRole('developer'), async (req, res, n
         if (!['developer', 'admin'].includes(role)) throw publicError('الدور غير صحيح.');
         const password = validPassword(req.body.password);
         const user = await db.createUser({ username: canonicalUsername(req.body.username), display_name: cleanText(req.body.display_name, 'الاسم الظاهر', { required: true, max: 100 }), role, password_hash: await bcrypt.hash(password, 12) });
-        res.status(201).json({ success: true, user });
+        const enrollmentCode = role === 'admin' ? await createEnrollmentCode(user.id) : undefined;
+        res.status(201).json({ success: true, user, enrollmentCode });
     } catch (error) { next(error); }
 });
 app.patch('/api/users/:id', requireAuth, requireRole('developer'), async (req, res, next) => {
@@ -690,7 +720,11 @@ app.patch('/api/users/:id', requireAuth, requireRole('developer'), async (req, r
         }
         if (req.body.password !== undefined) changes.password_hash = await bcrypt.hash(validPassword(req.body.password), 12);
         if (!Object.keys(changes).length) throw publicError('لا توجد تعديلات للحفظ.');
-        res.json({ success: true, user: await db.updateUser(req.params.id, changes) });
+        const user = await db.updateUser(req.params.id, changes);
+        const enrollmentCode = req.body.resetTotp === true && user.role === 'admin'
+            ? await createEnrollmentCode(user.id)
+            : undefined;
+        res.json({ success: true, user, enrollmentCode });
     } catch (error) { next(error); }
 });
 

@@ -3,6 +3,7 @@
 require('dotenv').config();
 
 const bcrypt = require('bcryptjs');
+const crypto = require('node:crypto');
 const { createClient } = require('@supabase/supabase-js');
 const [usernameArg, password, ...displayParts] = process.argv.slice(2);
 const username = String(usernameArg || '').trim().toLowerCase();
@@ -25,16 +26,27 @@ if (!process.env.SUPABASE_URL?.trim() || !process.env.SUPABASE_SERVICE_KEY?.trim
     const supabase = createClient(process.env.SUPABASE_URL.trim(), process.env.SUPABASE_SERVICE_KEY.trim(), {
         auth: { persistSession: false, autoRefreshToken: false }
     });
-    const { error } = await supabase.from('admin_users').upsert({
+    const { data: user, error } = await supabase.from('admin_users').upsert({
         username,
         display_name: displayName.slice(0, 100),
         role: 'admin',
         password_hash: await bcrypt.hash(password, 12),
         is_active: true,
+        totp_secret: null,
+        totp_pending_secret: null,
+        totp_enabled: false,
         updated_at: new Date().toISOString()
-    }, { onConflict: 'username' });
+    }, { onConflict: 'username' }).select('id').single();
     if (error) throw error;
-    console.log(`Owner account "${username}" is ready. Sign in at /admin.html with this password.`);
+    const enrollmentCode = crypto.randomBytes(32).toString('hex');
+    const { error: grantError } = await supabase.from('device_enrollments').upsert({
+        user_id: user.id,
+        code_hash: crypto.createHash('sha256').update(enrollmentCode).digest('hex'),
+        expires_at: new Date(Date.now() + 24 * 60 * 60_000).toISOString()
+    }, { onConflict: 'user_id' });
+    if (grantError) throw grantError;
+    console.log(`Owner account "${username}" is ready. Sign in at /admin.html with password + authenticator code.`);
+    console.log(`One-time authenticator setup code (valid 24 hours): ${enrollmentCode}`);
 })().catch((error) => {
     console.error(`Could not provision owner account: ${error.message}`);
     process.exit(1);

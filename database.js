@@ -198,6 +198,14 @@ async function updateUser(id, changes) {
     return data;
 }
 
+async function issueEnrollment(userId, digest, expiresAt) {
+    const { error } = await client().from('device_enrollments').upsert({
+        user_id: userId, code_hash: digest, expires_at: expiresAt
+    }, { onConflict: 'user_id' });
+    throwIfError(error, 'تعذر إصدار رمز الإعداد');
+    return true;
+}
+
 async function checkEnrollment(userId, digest, consume = false) {
     const table = client().from('device_enrollments');
     let query = (consume ? table.delete() : table.select('user_id')).eq('user_id', userId)
@@ -341,6 +349,7 @@ module.exports = {
     listUsers,
     createUser,
     updateUser,
+    issueEnrollment,
     checkEnrollment,
     listWebAuthnCredentials,
     getWebAuthnCredential,

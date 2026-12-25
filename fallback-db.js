@@ -55,9 +55,17 @@ const store = {
     events: []
 };
 
+const enrollmentGrants = new Map();
 const demoCode = process.env.DEMO_ENROLLMENT_CODE;
-let enrollmentHash = demoCode && crypto.createHash('sha256').update(demoCode).digest('hex');
-const enrollmentExpiry = Date.now() + 10 * 60_000;
+if (demoCode) enrollmentGrants.set(store.users[0].id, {
+    code_hash: crypto.createHash('sha256').update(demoCode).digest('hex'),
+    expires_at: new Date(Date.now() + 10 * 60_000).toISOString()
+});
+const demoOwnerCode = process.env.DEMO_OWNER_ENROLLMENT_CODE;
+if (demoOwnerCode) enrollmentGrants.set(store.users[1].id, {
+    code_hash: crypto.createHash('sha256').update(demoOwnerCode).digest('hex'),
+    expires_at: new Date(Date.now() + 24 * 60 * 60_000).toISOString()
+});
 
 const copy = (value) => JSON.parse(JSON.stringify(value));
 const safeUser = (user) => { const { password_hash, totp_secret, totp_pending_secret, ...safe } = user; return copy(safe); };
@@ -117,9 +125,14 @@ module.exports = {
     async listUsers() { return store.users.map(safeUser); },
     async createUser(user) { const item = { id: uid(), ...copy(user), is_active: true, totp_enabled: false, created_at: now(), updated_at: now(), last_login_at: null }; store.users.push(item); return safeUser(item); },
     async updateUser(id, changes) { const item = store.users.find((user) => user.id === id); if (!item) throw new Error('المستخدم غير موجود'); Object.assign(item, copy(changes), { updated_at: now() }); return safeUser(item); },
+    async issueEnrollment(userId, digest, expiresAt) {
+        enrollmentGrants.set(userId, { code_hash: digest, expires_at: expiresAt });
+        return true;
+    },
     async checkEnrollment(userId, digest, consume = false) {
-        if (userId !== store.users[0].id || Date.now() >= enrollmentExpiry || digest !== enrollmentHash) return false;
-        if (consume) enrollmentHash = null;
+        const grant = enrollmentGrants.get(userId);
+        if (!grant || Date.now() >= Date.parse(grant.expires_at) || digest !== grant.code_hash) return false;
+        if (consume) enrollmentGrants.delete(userId);
         return true;
     },
     async listWebAuthnCredentials(userId) { return copy(store.webauthnCredentials.filter((credential) => credential.user_id === userId).map(({ public_key, counter, user_id, ...safe }) => safe)); },
