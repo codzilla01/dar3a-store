@@ -18,13 +18,14 @@ if (String(password || '').length < 12 || !/[A-Za-z]/.test(password) || !/[0-9]/
     console.error('The password must be at least 12 characters and include letters and numbers.');
     process.exit(1);
 }
-if (!process.env.SUPABASE_URL || !process.env.SUPABASE_SERVICE_KEY) {
-    console.error('SUPABASE_URL and SUPABASE_SERVICE_KEY are required in .env.');
+const serviceKey = process.env.SUPABASE_SERVICE_KEY?.trim() || process.env.SUPABASE_SERVICE_ROLE_KEY?.trim() || process.env.SUPABASE_SECRET_KEY?.trim();
+if (!process.env.SUPABASE_URL?.trim() || !serviceKey) {
+    console.error('SUPABASE_URL and SUPABASE_SERVICE_KEY (or SUPABASE_SERVICE_ROLE_KEY) are required in .env.');
     process.exit(1);
 }
 
 (async () => {
-    const supabase = createClient(process.env.SUPABASE_URL.trim(), process.env.SUPABASE_SERVICE_KEY.trim(), {
+    const supabase = createClient(process.env.SUPABASE_URL.trim(), serviceKey, {
         auth: { persistSession: false, autoRefreshToken: false }
     });
     const password_hash = await bcrypt.hash(password, 12);

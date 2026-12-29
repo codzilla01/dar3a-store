@@ -17,13 +17,14 @@ if (String(password || '').length < 12 || !/[A-Za-z]/.test(password) || !/[0-9]/
     console.error('Password must be at least 12 characters and include letters and numbers.');
     process.exit(1);
 }
-if (!process.env.SUPABASE_URL?.trim() || !process.env.SUPABASE_SERVICE_KEY?.trim()) {
-    console.error('Missing SUPABASE_URL or SUPABASE_SERVICE_KEY in .env. Configure Supabase first.');
+const serviceKey = process.env.SUPABASE_SERVICE_KEY?.trim() || process.env.SUPABASE_SERVICE_ROLE_KEY?.trim() || process.env.SUPABASE_SECRET_KEY?.trim();
+if (!process.env.SUPABASE_URL?.trim() || !serviceKey) {
+    console.error('Missing SUPABASE_URL or SUPABASE_SERVICE_KEY (or SUPABASE_SERVICE_ROLE_KEY) in .env. Configure Supabase first.');
     process.exit(1);
 }
 
 (async () => {
-    const supabase = createClient(process.env.SUPABASE_URL.trim(), process.env.SUPABASE_SERVICE_KEY.trim(), {
+    const supabase = createClient(process.env.SUPABASE_URL.trim(), serviceKey, {
         auth: { persistSession: false, autoRefreshToken: false }
     });
     const { data: user, error } = await supabase.from('admin_users').upsert({

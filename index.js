@@ -7,7 +7,7 @@ const { rateLimit } = require('express-rate-limit');
 const jwt = require('jsonwebtoken');
 const bcrypt = require('bcryptjs');
 const crypto = require('crypto');
-const { generateSecret, generateURI, verifySync } = require('otplib');
+const { generateSecret, generateURI, verifySync } = require('./lib/totp');
 const QRCode = require('qrcode');
 const {
     generateRegistrationOptions,
@@ -149,7 +149,11 @@ app.get('/api/health', (req, res) => {
         database: db.configured ? 'supabase' : allowDemoMode ? 'demo' : 'not_configured',
         configuration: {
             supabaseUrl: Boolean(process.env.SUPABASE_URL?.trim()),
-            supabaseServiceKey: Boolean(process.env.SUPABASE_SERVICE_KEY?.trim()),
+            supabaseServiceKey: Boolean(
+                process.env.SUPABASE_SERVICE_KEY?.trim() ||
+                process.env.SUPABASE_SERVICE_ROLE_KEY?.trim() ||
+                process.env.SUPABASE_SECRET_KEY?.trim()
+            ),
             adminJwtSecret: Boolean(JWT_SECRET && JWT_SECRET.length >= 32)
         },
         license: licenseRequired ? licenseCache.status : 'not_required',

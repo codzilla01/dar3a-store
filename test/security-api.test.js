@@ -56,6 +56,7 @@ const post = (path, body, Cookie = '') => request(path, {
 });
 const totpSecrets = new Map();
 const enrollmentCodes = new Map();
+const totp = require('../lib/totp');
 async function loginAdmin(username, password) {
     if (!totpSecrets.has(username)) {
         const enrollmentCode = enrollmentCodes.get(username);
@@ -64,14 +65,14 @@ async function loginAdmin(username, password) {
         assert.equal(setup.response.status, 200);
         const secret = setup.body.manualKey;
         const confirmed = await post('/api/auth/totp/confirm', {
-            username, enrollmentCode, code: require('otplib').generateSync({ secret })
+            username, enrollmentCode, code: totp.generateSync({ secret })
         });
         assert.equal(confirmed.response.status, 200);
         assert.equal(cookieFrom(confirmed.response), '');
         totpSecrets.set(username, secret);
     }
     return post('/api/auth/login', {
-        username, password, code: require('otplib').generateSync({ secret: totpSecrets.get(username) })
+        username, password, code: totp.generateSync({ secret: totpSecrets.get(username) })
     });
 }
 
@@ -149,7 +150,7 @@ test('multiple Admin accounts enroll their own authenticator and must present a 
         const secret = setup.body.manualKey;
         const invalid = await post('/api/auth/totp/confirm', { username, enrollmentCode: created.body.enrollmentCode, code: 'ABCDEF' });
         assert.equal(invalid.response.status, 401);
-        const code = require('otplib').generateSync({ secret });
+        const code = totp.generateSync({ secret });
         const enrolled = await post('/api/auth/totp/confirm', { username, enrollmentCode: created.body.enrollmentCode, code });
         assert.equal(enrolled.response.status, 200);
         assert.equal(cookieFrom(enrolled.response), '');
@@ -158,7 +159,7 @@ test('multiple Admin accounts enroll their own authenticator and must present a 
         assert.equal(missingCode.body.totpRequired, true);
         const authenticated = await post('/api/auth/login', {
             username, password: 'SecureAdminPassword123!',
-            code: require('otplib').generateSync({ secret })
+            code: totp.generateSync({ secret })
         });
         assert.equal(authenticated.response.status, 200);
         assert.equal((await request('/api/dashboard', { headers: { Cookie: cookieFrom(authenticated.response) } })).response.status, 200);
@@ -378,4 +379,11 @@ test('validation blocks XSS logoIcon, base64 images, and returns 4xx for busines
     assert.equal((await post('/api/uploads/image', { dataUrl: 'data:image/png;base64,AAAAAAAAAAAAAAAAAAAA' }, developerCookie)).response.status, 400);
     const validPng = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0x0d, 0x49, 0x48, 0x44, 0x52]).toString('base64');
     assert.equal((await post('/api/uploads/image', { dataUrl: `data:image/png;base64,${validPng}` }, developerCookie)).response.status, 503);
+
+    // RFC 6238 SHA-1 test vectors verify pure Node TOTP compatibility with authenticator apps.
+    const rfcSecret = 'GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ';
+    assert.equal(totp.generateSync({ secret: rfcSecret, epoch: 59 }), '287082');
+    assert.equal(totp.generateSync({ secret: rfcSecret, epoch: 1111111109 }), '081804');
+    assert.equal(totp.verifySync({ secret: rfcSecret, token: '287082', epoch: 59 }).valid, true);
+    assert.equal(totp.verifySync({ secret: rfcSecret, token: '000000', epoch: 59 }).valid, false);
 });

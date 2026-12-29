@@ -30,7 +30,7 @@
     "start": "node server.js",
     "dev": "nodemon server.js",
     "build": "echo 'No build step needed'",
-    "check": "node --check index.js && node --check lib/security.js && node --check database.js && node --check fallback-db.js && node --check server.js && node --check scripts/bootstrap-developer.js && node --check scripts/bootstrap-owner.js && node --check public/theme-init.js && node --check public/webauthn.js && node --check public/admin.js && node --check public/developer.js && node --check public/chat-bot.js && node --check public/store.mjs && node --check public/store-model.mjs",
+    "check": "node --check index.js && node --check lib/security.js && node --check lib/totp.js && node --check database.js && node --check fallback-db.js && node --check server.js && node --check scripts/bootstrap-developer.js && node --check scripts/bootstrap-owner.js && node --check public/theme-init.js && node --check public/webauthn.js && node --check public/admin.js && node --check public/developer.js && node --check public/chat-bot.js && node --check public/store.mjs && node --check public/store-model.mjs",
     "test": "node --test",
     "bootstrap-developer": "node scripts/bootstrap-developer.js",
     "bootstrap-owner": "node scripts/bootstrap-owner.js"
@@ -44,7 +44,6 @@
     "express-rate-limit": "^8.7.4",
     "helmet": "^8.3.0",
     "jsonwebtoken": "^9.0.2",
-    "otplib": "^13.6.0",
     "qrcode": "^1.5.4"
   },
   "devDependencies": {

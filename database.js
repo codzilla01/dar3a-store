@@ -3,7 +3,11 @@
 const { createClient } = require('@supabase/supabase-js');
 
 const supabaseUrl = process.env.SUPABASE_URL?.trim();
-const serviceKey = process.env.SUPABASE_SERVICE_KEY?.trim();
+const serviceKey = (
+    process.env.SUPABASE_SERVICE_KEY?.trim() ||
+    process.env.SUPABASE_SERVICE_ROLE_KEY?.trim() ||
+    process.env.SUPABASE_SECRET_KEY?.trim()
+);
 const configured = Boolean(supabaseUrl && serviceKey);
 
 const supabase = configured
