@@ -87,6 +87,8 @@ create table if not exists public.admin_users (
     totp_secret text,
     totp_pending_secret text,
     totp_enabled boolean not null default false,
+    totp_last_step bigint,
+    token_version integer not null default 0,
     last_login_at timestamptz,
     created_at timestamptz not null default now(),
     updated_at timestamptz not null default now()
@@ -95,6 +97,8 @@ alter table public.admin_users add column if not exists must_change_password boo
 alter table public.admin_users add column if not exists totp_secret text;
 alter table public.admin_users add column if not exists totp_pending_secret text;
 alter table public.admin_users add column if not exists totp_enabled boolean not null default false;
+alter table public.admin_users add column if not exists totp_last_step bigint;
+alter table public.admin_users add column if not exists token_version integer not null default 0;
 create index if not exists admin_users_active_idx on public.admin_users (username, is_active);
 
 -- Role migration from the earlier three-role release. Existing Super Admin
@@ -187,7 +191,7 @@ begin
         raise exception 'ORDER_ITEMS_REQUIRED';
     end if;
 
-    for v_item in select value from jsonb_array_elements(p_items) loop
+    for v_item in select value from jsonb_array_elements(p_items) order by value->>'id' loop
         begin
             v_quantity := (v_item->>'quantity')::integer;
         exception when others then
@@ -237,6 +241,103 @@ begin
 end;
 $$;
 
+-- Atomically replaces the product catalogue inside a single transaction while
+-- preserving created_at for existing product IDs.
+create or replace function public.replace_store_products(p_products jsonb)
+returns boolean
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+    v_item jsonb;
+    v_ids text[] := array[]::text[];
+begin
+    if p_products is null or jsonb_typeof(p_products) <> 'array' then
+        raise exception 'PRODUCTS_ARRAY_REQUIRED';
+    end if;
+
+    for v_item in select value from jsonb_array_elements(p_products) loop
+        v_ids := array_append(v_ids, v_item->>'id');
+        insert into public.products (
+            id, type, name, price, brand, image, description, specs, stock, component_type, updated_at
+        ) values (
+            v_item->>'id',
+            coalesce(v_item->>'type', 'movies'),
+            v_item->>'name',
+            coalesce((v_item->>'price')::numeric(14,2), 0),
+            nullif(v_item->>'brand', ''),
+            nullif(v_item->>'image', ''),
+            nullif(v_item->>'description', ''),
+            coalesce(v_item->'specs', '{}'::jsonb),
+            coalesce((v_item->>'stock')::integer, 0),
+            nullif(v_item->>'component_type', ''),
+            now()
+        )
+        on conflict (id) do update set
+            type = excluded.type,
+            name = excluded.name,
+            price = excluded.price,
+            brand = excluded.brand,
+            image = excluded.image,
+            description = excluded.description,
+            specs = excluded.specs,
+            stock = excluded.stock,
+            component_type = excluded.component_type,
+            updated_at = now();
+    end loop;
+
+    if coalesce(array_length(v_ids, 1), 0) = 0 then
+        delete from public.products;
+    else
+        delete from public.products where not (id = any(v_ids));
+    end if;
+
+    return true;
+end;
+$$;
+
+-- Atomically verifies a license key hash and increments activation_count without
+-- returning private client details on the public verify endpoint.
+create or replace function public.verify_store_activation(
+    p_key_hash text,
+    p_domain text
+) returns jsonb
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+    v_sub public.subscriptions%rowtype;
+    v_expired boolean;
+begin
+    select * into v_sub
+    from public.subscriptions
+    where activation_key_hash = p_key_hash and domain = p_domain
+    for update;
+
+    if not found then
+        return jsonb_build_object('valid', false, 'status', 'not_found');
+    end if;
+
+    v_expired := v_sub.expires_at is not null and v_sub.expires_at < now();
+    if v_sub.status = 'active' and not v_expired then
+        update public.subscriptions
+        set last_activated_at = now(),
+            activation_count = activation_count + 1,
+            updated_at = now()
+        where id = v_sub.id;
+        return jsonb_build_object('valid', true, 'status', 'active', 'expires_at', v_sub.expires_at);
+    end if;
+
+    return jsonb_build_object(
+        'valid', false,
+        'status', case when v_expired then 'expired' else v_sub.status end,
+        'expires_at', v_sub.expires_at
+    );
+end;
+$$;
+
 -- Remove the old insecure anonymous policies, enable RLS, then revoke all
 -- direct anon/authenticated access. service_role (server-side only) bypasses RLS.
 do $$
@@ -258,6 +359,8 @@ end $$;
 revoke all on all tables in schema public from anon, authenticated;
 revoke all on all sequences in schema public from anon, authenticated;
 revoke execute on function public.create_store_order(text, text, text, text, text, jsonb, text) from public, anon, authenticated;
+revoke execute on function public.replace_store_products(jsonb) from public, anon, authenticated;
+revoke execute on function public.verify_store_activation(text, text) from public, anon, authenticated;
 
 -- Default public visual settings. Replace these through the super-admin UI.
 insert into public.settings (key, value)
@@ -281,3 +384,10 @@ on conflict (key) do nothing;
 
 -- Create the first full-control Developer account safely after this migration:
 -- npm run bootstrap-developer -- <username> <strong-password> <display-name>
+--
+-- Optional: enable admin image uploads via POST /api/uploads/image by creating
+-- a public Supabase Storage bucket named `product-images` (uploads go through
+-- the server using service_role only; the browser never receives write keys):
+-- insert into storage.buckets (id, name, public)
+-- values ('product-images', 'product-images', true)
+-- on conflict (id) do nothing;

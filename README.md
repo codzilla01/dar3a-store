@@ -64,6 +64,8 @@ npm start
 | `SUPABASE_URL` | نعم | رابط مشروع Supabase |
 | `SUPABASE_SERVICE_KEY` | نعم | مفتاح `service_role` للخادم فقط؛ لا يوضع في المتصفح |
 | `ADMIN_JWT_SECRET` | نعم | 32 حرفاً أو أكثر؛ أنشئه بـ `openssl rand -hex 32` |
+| `TOTP_ENCRYPTION_KEY` | موصى به | مفتاح منفصل (32 حرفاً فأكثر) لتشفير أسرار TOTP حتى لا يؤدي تدوير `ADMIN_JWT_SECRET` لتعطيل دخول المديرين |
+| `SUPABASE_STORAGE_BUCKET` | اختياري | اسم مخزن الصور العام في Supabase Storage لرفع صور المنتجات (الافتراضي: `product-images`) |
 | `WEBAUTHN_RP_NAME` | لدخول المطور | اسم يظهر في طلب البصمة، مثل `Dar3a Store` |
 | `WEBAUTHN_RP_ID` | لدخول المطور | نطاق الاعتماد فقط بلا بروتوكول أو مسار، مثل `store.example.com` |
 | `WEBAUTHN_ORIGIN` | لدخول المطور | الأصل HTTPS الكامل المطابق للمتصفح، مثل `https://store.example.com` |

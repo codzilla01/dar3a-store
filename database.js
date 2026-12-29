@@ -24,17 +24,56 @@ function client() {
     return supabase;
 }
 
+const DATABASE_ERRORS = {
+    ORDER_ITEMS_REQUIRED: { status: 400, message: 'السلة فارغة أو عناصر الطلب غير صحيحة.' },
+    INVALID_ITEM_QUANTITY: { status: 400, message: 'كمية المنتج غير صحيحة.' },
+    PRODUCT_NOT_FOUND: { status: 404, message: 'أحد المنتجات المطلوبة غير موجود.' },
+    INSUFFICIENT_STOCK: { status: 409, message: 'الكمية المطلوبة غير متوفرة في المخزون.' },
+    INVALID_COUPON: { status: 400, message: 'كود الخصم غير صالح أو غير متاح لهذا الطلب.' },
+    PRODUCTS_ARRAY_REQUIRED: { status: 400, message: 'قائمة المنتجات غير صحيحة.' }
+};
+
 function throwIfError(error, context) {
-    if (error) {
-        const wrapped = new Error(`${context}: ${error.message}`);
+    if (!error) return;
+    const rawMessage = String(error.message || '');
+    for (const [token, mapped] of Object.entries(DATABASE_ERRORS)) {
+        if (rawMessage.includes(token)) {
+            const wrapped = new Error(mapped.message);
+            wrapped.status = mapped.status;
+            wrapped.public = true;
+            wrapped.code = token;
+            throw wrapped;
+        }
+    }
+    if (error.code === '23505') {
+        const wrapped = new Error(`${context}: السجل موجود بالفعل.`);
+        wrapped.status = 409;
+        wrapped.public = true;
         wrapped.code = error.code;
         throw wrapped;
     }
+    if (error.code === '22P02') {
+        const wrapped = new Error(`${context}: صيغة المعرف أو القيمة غير صحيحة.`);
+        wrapped.status = 400;
+        wrapped.public = true;
+        wrapped.code = error.code;
+        throw wrapped;
+    }
+    if (error.code === 'PGRST116') {
+        const wrapped = new Error(`${context}: السجل غير موجود.`);
+        wrapped.status = 404;
+        wrapped.public = true;
+        wrapped.code = error.code;
+        throw wrapped;
+    }
+    const wrapped = new Error(`${context}: ${rawMessage}`);
+    wrapped.code = error.code;
+    throw wrapped;
 }
 
 function withoutSecrets(user) {
     if (!user) return null;
-    const { password_hash, totp_secret, totp_pending_secret, ...safeUser } = user;
+    const { password_hash, totp_secret, totp_pending_secret, totp_last_step, token_version, ...safeUser } = user;
     return safeUser;
 }
 
@@ -58,15 +97,47 @@ async function getProducts() {
 }
 
 async function replaceAllProducts(products) {
-    const db = client();
     const cleaned = products.map(cleanProduct);
-    const { error: deleteError } = await db.from('products').delete().not('id', 'is', null);
-    throwIfError(deleteError, 'تعذر حفظ المنتجات');
-    if (cleaned.length) {
-        const { error: insertError } = await db.from('products').insert(cleaned);
-        throwIfError(insertError, 'تعذر حفظ المنتجات');
-    }
+    const { error } = await client().rpc('replace_store_products', { p_products: cleaned });
+    throwIfError(error, 'تعذر حفظ المنتجات');
     return true;
+}
+
+async function upsertProduct(product) {
+    const cleaned = cleanProduct(product);
+    const { data, error } = await client().from('products')
+        .upsert(cleaned, { onConflict: 'id' }).select().single();
+    throwIfError(error, 'تعذر حفظ المنتج');
+    return data;
+}
+
+async function deleteProduct(id) {
+    const { error } = await client().from('products').delete().eq('id', id);
+    throwIfError(error, 'تعذر حذف المنتج');
+    return true;
+}
+
+async function uploadProductImage({ buffer, contentType, extension }) {
+    const bucket = process.env.SUPABASE_STORAGE_BUCKET?.trim() || 'product-images';
+    const filePath = `products/${require('crypto').randomUUID()}.${extension}`;
+    const storage = client().storage.from(bucket);
+    const { error } = await storage.upload(filePath, buffer, {
+        contentType,
+        upsert: false,
+        cacheControl: '31536000'
+    });
+    if (error) {
+        const wrapped = new Error(
+            /bucket/i.test(error.message || '')
+                ? `مخزن الصور (${bucket}) غير مهيأ في Supabase Storage. أنشئه كـ public bucket أو أدخل رابط صورة HTTPS.`
+                : `تعذر رفع الصورة: ${error.message}`
+        );
+        wrapped.status = /bucket/i.test(error.message || '') ? 503 : 500;
+        wrapped.public = /bucket/i.test(error.message || '');
+        throw wrapped;
+    }
+    const { data } = storage.getPublicUrl(filePath);
+    return { url: data.publicUrl, path: filePath };
 }
 
 async function getSettings() {
@@ -169,6 +240,19 @@ async function getUserById(id) {
 async function updateUserLogin(id) {
     const { error } = await client().from('admin_users').update({ last_login_at: new Date().toISOString() }).eq('id', id);
     throwIfError(error, 'تعذر تحديث جلسة الحساب');
+}
+
+async function consumeTotpStep(id, timeStep) {
+    const step = Number(timeStep);
+    if (!Number.isSafeInteger(step) || step < 0) return false;
+    const { data, error } = await client().from('admin_users')
+        .update({ totp_last_step: step, last_login_at: new Date().toISOString() })
+        .eq('id', id)
+        .or(`totp_last_step.is.null,totp_last_step.lt.${step}`)
+        .select('id')
+        .maybeSingle();
+    throwIfError(error, 'تعذر التحقق من رمز المصادقة');
+    return Boolean(data);
 }
 
 async function listUsers() {
@@ -305,19 +389,12 @@ async function updateSubscription(id, changes) {
 
 async function verifyActivation(activationKey, domain) {
     const keyHash = require('crypto').createHash('sha256').update(activationKey).digest('hex');
-    const { data, error } = await client().from('subscriptions')
-        .select('*').eq('activation_key_hash', keyHash).eq('domain', domain).maybeSingle();
+    const { data, error } = await client().rpc('verify_store_activation', {
+        p_key_hash: keyHash,
+        p_domain: domain
+    });
     throwIfError(error, 'تعذر التحقق من التفعيل');
-    if (!data) return { valid: false, status: 'not_found' };
-    const expired = data.expires_at && new Date(data.expires_at) < new Date();
-    const valid = data.status === 'active' && !expired;
-    if (valid) {
-        await updateSubscription(data.id, {
-            last_activated_at: new Date().toISOString(),
-            activation_count: Number(data.activation_count || 0) + 1
-        });
-    }
-    return { valid, status: expired ? 'expired' : data.status, expires_at: data.expires_at, client_name: data.client_name };
+    return data || { valid: false, status: 'not_found' };
 }
 
 async function addSubscriptionEvent(subscriptionId, action, actorId, metadata = {}) {
@@ -333,6 +410,9 @@ module.exports = {
     withoutSecrets,
     getProducts,
     replaceAllProducts,
+    upsertProduct,
+    deleteProduct,
+    uploadProductImage,
     getSettings,
     saveSettings,
     getCoupons,
@@ -347,6 +427,7 @@ module.exports = {
     getUserByUsername,
     getUserById,
     updateUserLogin,
+    consumeTotpStep,
     listUsers,
     createUser,
     updateUser,
