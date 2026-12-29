@@ -166,8 +166,21 @@ function browse(criteria, historyAction = 'replaceState') {
     $('#products').scrollIntoView();
 }
 
+function openProductHash() {
+    if (!location.hash.startsWith('#product-')) return;
+    let id;
+    try { id = decodeURIComponent(location.hash.slice('#product-'.length)); }
+    catch { return; }
+    const product = byId.get(id);
+    if (!product) return;
+    productDialog.dataset.id = product.id;
+    renderProduct(product);
+    if (!productDialog.open) showDialog(productDialog);
+}
+
 function followHash() {
     if (categoryForHash.has(location.hash)) browse({ category: categoryForHash.get(location.hash) }, null);
+    else if (location.hash.startsWith('#product-')) openProductHash();
 }
 
 function highlightSection() {
@@ -922,6 +935,7 @@ async function loadStore() {
         data = [];
     }
     applyProducts(data);
+    openProductHash();
     if (location.hash === '#builder' || location.hash === '#contact') $(location.hash).scrollIntoView();
 }
 

@@ -52,12 +52,7 @@
     <link rel="preload" href="assets/alexandria-arabic.woff2" as="font" type="font/woff2" crossorigin>
     <link rel="stylesheet" href="assets/fonts.css">
     <link rel="stylesheet" href="store.css">
-    <script>
-        // Apply a saved light theme before the first paint.
-        try {
-            if (localStorage.getItem('dar3a_theme') === 'light') document.documentElement.dataset.theme = 'light';
-        } catch { /* Storage is optional. */ }
-    </script>
+    <script src="theme-init.js"></script>
     <script type="module" src="store.mjs"></script>
 </head>
 <body id="home">

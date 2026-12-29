@@ -3,6 +3,23 @@
 All notable changes to this project are documented here.
 كل التغييرات المهمة موثقة هنا.
 
+## [1.1.1] — 2026-12-29 — 🔒 تدقيق شامل وإصلاحات أمنية وهيكلية
+
+### أمن ومصادقة
+- إزالة `'unsafe-inline'` من `script-src` في CSP (في `index.js` و`vercel.json`) بعد نقل جميع السكربتات إلى ملفات خارجية، وإزالة نطاقات CDN غير المستخدمة.
+- تقييد `logoIcon` بقائمة بيضاء وإغلاق XSS المحتمل في لوحة الإدارة و`escapeHtml` للسمات في `admin.js` و`developer.js` و`chat-bot.js`.
+- منع إعادة استخدام رمز TOTP (`totp_last_step`)، وإبطال جلسات JWT عند تغيير كلمة المرور أو تعطيل الحساب أو تغيير الدور (`token_version`)، ودعم `TOTP_ENCRYPTION_KEY` منفصل.
+- إضافة مسار رفع صور آمن `POST /api/uploads/image` عبر Supabase Storage بفحص magic bytes (يمنع SVG والملفات المزورة).
+
+### بنية وبيانات وواجهة
+- فصل دوال التحقق والتشفير والكوكيز في `lib/security.js`، وفصل JS/CSS لصفحات `admin.html` و`developer.html` و`chat-bot.html` و`theme-init.js`.
+- جعل حفظ المنتجات ذرياً في PostgreSQL عبر `replace_store_products` مع الحفاظ على `created_at`، وإضافة `PUT/DELETE /api/products/:id`.
+- جعل تحقق التفعيل ذرياً عبر `verify_store_activation` دون تسريب `client_name`.
+- تحويل أخطاء العمل في قاعدة البيانات إلى `400/404/409` بدلاً من `500`.
+- إصلاح عدم تطابق حقول `admin.html` (`component_type`، `min_order`)، وتطوير جدول الطلبات مع تحديث الحالة عبر `PATCH /api/orders/:id/status`، وحذف كود Telegram OTP الميت.
+- إصلاح روابط منتجات المساعد الذكي `#product-<id>` ودعمها في `store.mjs`، وإضافة سكربت `bootstrap-owner` في `package.json`.
+- حذف مجلد `images/` المكرر وضغط الصور الكبيرة في `public/images/`.
+
 ## [1.1.0] — 2026-11-12 — 🛡️ تجهيز الإنتاج
 
 ### أمن ومصادقة

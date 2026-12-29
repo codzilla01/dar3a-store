@@ -190,7 +190,12 @@ test('bootstrap Admin is forced to change the initial password before reaching t
     });
     assert.equal(changed.response.status, 200);
     assert.equal(changed.body.user.must_change_password, false);
-    assert.equal((await request('/api/dashboard', { headers: { Cookie: cookie } })).response.status, 200);
+    assert.equal((await request('/api/dashboard', { headers: { Cookie: cookie } })).response.status, 401);
+    const refreshedCookie = cookieFrom(changed.response);
+    assert.ok(refreshedCookie.startsWith('dar3a_session='));
+    assert.equal((await request('/api/dashboard', { headers: { Cookie: refreshedCookie } })).response.status, 200);
+    // Simulate advancing to the next 30s TOTP step so replay protection stays enforced.
+    await demoDb.updateUser(created.body.user.id, { totp_last_step: null });
     assert.equal((await loginAdmin(username, 'ChangedOwnerPassword123!')).response.status, 200);
 });
 
@@ -228,7 +233,16 @@ test('developer controls subscriptions while Admin manages the store and changes
         body: JSON.stringify({ currentPassword: 'AdminPassword123!', newPassword: 'NewAdminPassword123!' })
     });
     assert.equal(changed.response.status, 200);
+    assert.equal((await request('/api/dashboard', { headers: { Cookie: adminCookie } })).response.status, 401);
     assert.equal((await loginAdmin('store.admin', 'AdminPassword123!')).response.status, 401);
+    // Verify login recorded totp_last_step and rejects replaying the same step even after password change.
+    const storedAdmin = await demoDb.getUserById(user.body.user.id);
+    assert.equal(typeof storedAdmin.totp_last_step, 'number');
+    assert.equal(await demoDb.consumeTotpStep(user.body.user.id, storedAdmin.totp_last_step), false);
+    const currentStep = Math.floor(Date.now() / 30000);
+    await demoDb.updateUser(user.body.user.id, { totp_last_step: currentStep + 1 });
+    assert.equal((await loginAdmin('store.admin', 'NewAdminPassword123!')).response.status, 401);
+    await demoDb.updateUser(user.body.user.id, { totp_last_step: currentStep - 1 });
     assert.equal((await loginAdmin('store.admin', 'NewAdminPassword123!')).response.status, 200);
 
     const subscription = await request('/api/developer/subscriptions', {
@@ -246,6 +260,10 @@ test('developer controls subscriptions while Admin manages the store and changes
     });
     assert.equal(verified.response.status, 200);
     assert.equal(verified.body.valid, true);
+    assert.equal('client_name' in verified.body, false);
+    const stats = await demoDb.getDashboardStats();
+    assert.equal(stats.subscriptions, 1);
+    assert.equal(stats.subscribers, 0);
 });
 
 test('security response headers do not enable arbitrary-origin CORS', async () => {
@@ -299,4 +317,65 @@ test('WebAuthn device login is limited to Developer and issues a short-lived cer
         method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ username: 'biometric.admin' })
     });
     assert.equal(adminAuthentication.response.status, 401);
+});
+
+test('validation blocks XSS logoIcon, base64 images, and returns 4xx for business errors', async () => {
+    const pkg = require('../package.json');
+    assert.equal(pkg.scripts['bootstrap-owner'], 'node scripts/bootstrap-owner.js');
+
+    const badLogo = await post('/api/settings', { logoIcon: 'fa-store"><img src=x onerror=alert(1)>' }, developerCookie);
+    assert.equal(badLogo.response.status, 400);
+
+    const dataLogo = await post('/api/settings', { mainLogo: 'data:image/png;base64,iVBORw0KGgo=' }, developerCookie);
+    assert.equal(dataLogo.response.status, 400);
+
+    const dataProduct = await request('/api/products/test_data_img', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json', Cookie: developerCookie },
+        body: JSON.stringify({ type: 'movies', name: 'Bad', price: 100, stock: 1, image: 'data:image/png;base64,abc' })
+    });
+    assert.equal(dataProduct.response.status, 400);
+
+    const createdProduct = await request('/api/products/test_upsert_1', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json', Cookie: developerCookie },
+        body: JSON.stringify({ type: 'movies', name: 'First Name', price: 1000, stock: 2, image: 'images/Fast & Furious 9.jpg' })
+    });
+    assert.equal(createdProduct.response.status, 200);
+    const createdAt = createdProduct.body.product.created_at;
+
+    const updatedProduct = await request('/api/products/test_upsert_1', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json', Cookie: developerCookie },
+        body: JSON.stringify({ type: 'movies', name: 'Updated Name', price: 1500, stock: 3, image: 'images/فوري.png' })
+    });
+    assert.equal(updatedProduct.response.status, 200);
+    assert.equal(updatedProduct.body.product.created_at, createdAt);
+
+    const removedProduct = await request('/api/products/test_upsert_1', {
+        method: 'DELETE',
+        headers: { Cookie: developerCookie }
+    });
+    assert.equal(removedProduct.response.status, 200);
+
+    const dupCoupon = await post('/api/coupons', { code: 'DAR3A10', type: 'percent', discount: 10 }, developerCookie);
+    assert.equal(dupCoupon.response.status, 409);
+
+    const overStock = await post('/api/orders', {
+        customer_name: 'عميل', customer_phone: '0912345678', payment_method: 'cash',
+        items: [{ id: 'demo_ps_1', quantity: 20 }]
+    });
+    assert.equal(overStock.response.status, 409);
+
+    const productsList = await request('/api/products');
+    const csp = productsList.response.headers.get('content-security-policy');
+    assert.doesNotMatch(csp, /cdnjs\.cloudflare\.com/);
+    assert.match(csp, /script-src 'self'(?!\s+'unsafe-inline')/);
+
+    // Image upload endpoint security checks (no auth, SVG blocked, spoofed header blocked, demo mode 503).
+    assert.equal((await post('/api/uploads/image', { dataUrl: 'data:image/png;base64,AAAA' })).response.status, 401);
+    assert.equal((await post('/api/uploads/image', { dataUrl: 'data:image/svg+xml;base64,PHN2Zz4=' }, developerCookie)).response.status, 400);
+    assert.equal((await post('/api/uploads/image', { dataUrl: 'data:image/png;base64,AAAAAAAAAAAAAAAAAAAA' }, developerCookie)).response.status, 400);
+    const validPng = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0x0d, 0x49, 0x48, 0x44, 0x52]).toString('base64');
+    assert.equal((await post('/api/uploads/image', { dataUrl: `data:image/png;base64,${validPng}` }, developerCookie)).response.status, 503);
 });

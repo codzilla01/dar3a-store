@@ -7,7 +7,7 @@ const { rateLimit } = require('express-rate-limit');
 const jwt = require('jsonwebtoken');
 const bcrypt = require('bcryptjs');
 const crypto = require('crypto');
-const { generateSecret, generateURI, generateSync, verifySync } = require('otplib');
+const { generateSecret, generateURI, verifySync } = require('otplib');
 const QRCode = require('qrcode');
 const {
     generateRegistrationOptions,
@@ -15,6 +15,9 @@ const {
     generateAuthenticationOptions,
     verifyAuthenticationResponse
 } = require('@simplewebauthn/server');
+
+const security = require('./lib/security');
+const { publicError } = security;
 
 const production = process.env.NODE_ENV === 'production';
 const allowDemoMode = !production && process.env.ALLOW_DEMO_MODE === 'true';
@@ -37,17 +40,31 @@ const csp = {
     baseUri: ["'self'"],
     frameAncestors: ["'none'"],
     objectSrc: ["'none'"],
-    scriptSrc: ["'self'", "'unsafe-inline'", 'https://cdnjs.cloudflare.com'],
-    styleSrc: ["'self'", "'unsafe-inline'", 'https://fonts.googleapis.com', 'https://cdnjs.cloudflare.com'],
-    fontSrc: ["'self'", 'https://fonts.gstatic.com', 'https://cdnjs.cloudflare.com', 'data:'],
+    scriptSrc: ["'self'"],
+    styleSrc: ["'self'", "'unsafe-inline'"],
+    fontSrc: ["'self'", 'data:'],
     imgSrc: ["'self'", 'data:', 'https:'],
     connectSrc: ["'self'"],
     formAction: ["'self'"],
     upgradeInsecureRequests: production ? [] : null
 };
 // Helmet treats a null directive as an explicit opt-out from its default value.
-app.use(helmet({ contentSecurityPolicy: { directives: csp }, crossOriginEmbedderPolicy: false, frameguard: { action: 'deny' }, referrerPolicy: { policy: 'strict-origin-when-cross-origin' } }));
-app.use(express.json({ limit: '100kb', strict: true }));
+app.use(helmet({
+    contentSecurityPolicy: { directives: csp },
+    crossOriginEmbedderPolicy: false,
+    frameguard: { action: 'deny' },
+    referrerPolicy: { policy: 'strict-origin-when-cross-origin' }
+}));
+
+const defaultJsonParser = express.json({ limit: '100kb', strict: true });
+const bulkProductsJsonParser = express.json({ limit: '1mb', strict: true });
+const uploadJsonParser = express.json({ limit: '4mb', strict: true });
+app.use((req, res, next) => {
+    // Parse large image uploads only after authentication inside the route handler.
+    if (req.method === 'POST' && req.path === '/api/uploads/image') return next();
+    if (req.method === 'POST' && req.path === '/api/products') return bulkProductsJsonParser(req, res, next);
+    return defaultJsonParser(req, res, next);
+});
 app.use(express.urlencoded({ extended: false, limit: '20kb' }));
 
 const apiLimiter = rateLimit({ windowMs: 15 * 60 * 1000, limit: 300, standardHeaders: 'draft-8', legacyHeaders: false, message: { error: 'تم تجاوز الحد المسموح من الطلبات، حاول لاحقاً.' } });
@@ -55,41 +72,12 @@ const authLimiter = rateLimit({ windowMs: 15 * 60 * 1000, limit: allowDemoMode ?
 const publicWriteLimiter = rateLimit({ windowMs: 10 * 60 * 1000, limit: 20, standardHeaders: 'draft-8', legacyHeaders: false, message: { error: 'طلبات كثيرة. حاول لاحقاً.' } });
 app.use('/api', apiLimiter);
 
-function publicError(message, status = 400) {
-    const error = new Error(message);
-    error.status = status;
-    error.public = true;
-    return error;
-}
-
-function encryptTotpSecret(secret) {
-    const key = crypto.createHash('sha256').update(`${JWT_SECRET}:dar3a-totp:v1`).digest();
-    const iv = crypto.randomBytes(12);
-    const cipher = crypto.createCipheriv('aes-256-gcm', key, iv);
-    const encrypted = Buffer.concat([cipher.update(secret, 'utf8'), cipher.final()]);
-    return `v1:${iv.toString('base64url')}:${cipher.getAuthTag().toString('base64url')}:${encrypted.toString('base64url')}`;
-}
-
-function decryptTotpSecret(value) {
-    if (!value) return null;
-    const [version, iv, tag, encrypted] = String(value).split(':');
-    if (version !== 'v1' || !iv || !tag || !encrypted) throw new Error('Invalid encrypted TOTP secret format');
-    const key = crypto.createHash('sha256').update(`${JWT_SECRET}:dar3a-totp:v1`).digest();
-    const decipher = crypto.createDecipheriv('aes-256-gcm', key, Buffer.from(iv, 'base64url'));
-    decipher.setAuthTag(Buffer.from(tag, 'base64url'));
-    return Buffer.concat([decipher.update(Buffer.from(encrypted, 'base64url')), decipher.final()]).toString('utf8');
-}
-
 async function createEnrollmentCode(userId) {
     const code = crypto.randomBytes(32).toString('hex');
-    const digest = crypto.createHash('sha256').update(code).digest('hex');
+    const digest = security.enrollmentDigest(code);
     const expiresAt = new Date(Date.now() + 24 * 60 * 60_000).toISOString();
     await db.issueEnrollment(userId, digest, expiresAt);
     return code;
-}
-
-function enrollmentDigest(code) {
-    return crypto.createHash('sha256').update(code).digest('hex');
 }
 
 function ensureConfigured(req, res, next) {
@@ -97,6 +85,9 @@ function ensureConfigured(req, res, next) {
         return next(publicError('الخدمة غير مهيأة بعد: إعدادات Supabase ناقصة. أضف SUPABASE_URL وSUPABASE_SERVICE_KEY في إعدادات المشروع على Vercel، ثم أعد النشر. بعد ذلك أنشئ أول حساب مالك بالأمر npm run bootstrap-owner.', 503));
     }
     if (!JWT_SECRET || JWT_SECRET.length < 32) return next(publicError('إعدادات الحماية غير مكتملة: أضف ADMIN_JWT_SECRET بطول 32 حرفاً على الأقل في Vercel ثم أعد النشر.', 503));
+    if (process.env.TOTP_ENCRYPTION_KEY?.trim() && process.env.TOTP_ENCRYPTION_KEY.trim().length < 32) {
+        return next(publicError('إعدادات الحماية غير مكتملة: يجب أن يكون TOTP_ENCRYPTION_KEY بطول 32 حرفاً على الأقل.', 503));
+    }
     next();
 }
 
@@ -106,7 +97,7 @@ async function requireStoreLicense(req, res, next) {
     try {
         const cacheIsFresh = Date.now() - licenseCache.checkedAt < 12 * 60 * 60 * 1000;
         if (!cacheIsFresh) {
-            const result = await db.verifyActivation(storeActivationKey, cleanDomain(storeLicenseDomain));
+            const result = await db.verifyActivation(storeActivationKey, security.cleanDomain(storeLicenseDomain));
             licenseCache.checkedAt = Date.now();
             licenseCache.valid = result.valid;
             licenseCache.status = result.status;
@@ -118,211 +109,14 @@ async function requireStoreLicense(req, res, next) {
     }
 }
 
-function parseCookies(header = '') {
-    return header.split(';').reduce((cookies, piece) => {
-        const index = piece.indexOf('=');
-        if (index > -1) cookies[piece.slice(0, index).trim()] = decodeURIComponent(piece.slice(index + 1).trim());
-        return cookies;
-    }, {});
-}
-
-function sessionCookieOptions() {
-    return {
-        httpOnly: true,
-        secure: production,
-        sameSite: 'strict',
-        path: '/',
-        maxAge: 8 * 60 * 60 * 1000
-    };
-}
-
-function webAuthnCookieOptions() {
-    return {
-        httpOnly: true,
-        secure: production,
-        sameSite: 'strict',
-        path: '/api/auth/webauthn',
-        maxAge: 5 * 60 * 1000
-    };
-}
-
-function getWebAuthnConfig(req) {
-    const rpID = (process.env.WEBAUTHN_RP_ID?.trim() || req.hostname).toLowerCase();
-    const expectedOrigin = process.env.WEBAUTHN_ORIGIN?.trim() || `${req.protocol}://${req.get('host')}`;
-    if (production && (!process.env.WEBAUTHN_RP_ID || !process.env.WEBAUTHN_ORIGIN)) {
-        throw publicError('إعداد البصمة غير مكتمل في بيئة الإنتاج.', 503);
-    }
-    try {
-        const origin = new URL(expectedOrigin);
-        const originHost = origin.hostname.toLowerCase();
-        const originIsExact = origin.origin === expectedOrigin;
-        const rpMatchesOrigin = originHost === rpID || originHost.endsWith(`.${rpID}`);
-        if (!rpID || !originIsExact || !rpMatchesOrigin || !['http:', 'https:'].includes(origin.protocol) || (production && origin.protocol !== 'https:')) {
-            throw new Error('invalid WebAuthn configuration');
-        }
-    } catch (error) {
-        throw publicError('إعداد البصمة غير صحيح. راجع نطاق RP والأصل HTTPS.', 503);
-    }
-    return { rpID, expectedOrigin, rpName: process.env.WEBAUTHN_RP_NAME?.trim() || 'Dar3a Store' };
-}
-
-function createWebAuthnChallenge(res, action, userId, challenge) {
-    const token = jwt.sign({ action, userId, challenge }, JWT_SECRET, {
-        algorithm: 'HS256', issuer: 'dar3a-store', audience: 'dar3a-webauthn', expiresIn: '5m'
-    });
-    res.cookie('dar3a_webauthn', token, webAuthnCookieOptions());
-}
-
-function readWebAuthnChallenge(req, action) {
-    try {
-        const token = parseCookies(req.headers.cookie).dar3a_webauthn;
-        if (!token) throw publicError('انتهت جلسة البصمة. حاول مرة أخرى.', 401);
-        const payload = jwt.verify(token, JWT_SECRET, { algorithms: ['HS256'], issuer: 'dar3a-store', audience: 'dar3a-webauthn' });
-        if (payload.action !== action || !payload.userId || !payload.challenge) throw publicError('جلسة البصمة غير صالحة.', 401);
-        return payload;
-    } catch (error) {
-        if (error.public) throw error;
-        throw publicError('جلسة البصمة غير صالحة.', 401);
-    }
-}
-
-function clearWebAuthnChallenge(res) {
-    res.clearCookie('dar3a_webauthn', { httpOnly: true, secure: production, sameSite: 'strict', path: '/api/auth/webauthn' });
-}
-
-function canonicalUsername(value) {
-    const username = String(value || '').trim().toLowerCase();
-    if (!/^[a-z0-9._-]{3,64}$/.test(username)) throw publicError('اسم المستخدم يجب أن يتكون من 3 إلى 64 حرفاً أو رقماً إنجليزياً.');
-    return username;
-}
-
-function validPassword(value) {
-    const password = String(value || '');
-    if (password.length < 12 || password.length > 128 || !/[A-Za-z]/.test(password) || !/[0-9]/.test(password)) {
-        throw publicError('كلمة المرور يجب أن تكون 12 حرفاً على الأقل وتحتوي حروفاً وأرقاماً.');
-    }
-    return password;
-}
-
-function cleanText(value, field, { required = false, max = 500 } = {}) {
-    const text = typeof value === 'string' ? value.trim() : '';
-    if (required && !text) throw publicError(`${field} مطلوب.`);
-    if (text.length > max) throw publicError(`${field} أطول من الحد المسموح.`);
-    return text;
-}
-
-function cleanEmail(value) {
-    const email = String(value || '').trim().toLowerCase();
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/u.test(email) || email.length > 254) throw publicError('البريد الإلكتروني غير صحيح.');
-    return email;
-}
-
-function cleanPhone(value) {
-    const phone = String(value || '').trim();
-    if (!/^[+0-9][0-9\s-]{6,24}$/u.test(phone)) throw publicError('رقم الهاتف غير صحيح.');
-    return phone;
-}
-
-function cleanDomain(value) {
-    let domain = String(value || '').trim().toLowerCase();
-    domain = domain.replace(/^https?:\/\//, '').replace(/\/.*$/, '').replace(/\.$/, '');
-    if (!/^(localhost|[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+)$/u.test(domain) || domain.length > 253) {
-        throw publicError('النطاق غير صحيح. أدخل النطاق فقط مثل store.example.com.');
-    }
-    return domain;
-}
-
-function positiveNumber(value, field, { min = 0, max = 1000000000 } = {}) {
-    const number = Number(value);
-    if (!Number.isFinite(number) || number < min || number > max) throw publicError(`${field} غير صحيح.`);
-    return number;
-}
-
-function cleanProduct(product) {
-    if (!product || typeof product !== 'object' || Array.isArray(product)) throw publicError('بيانات المنتج غير صحيحة.');
-    const id = cleanText(product.id, 'معرف المنتج', { required: true, max: 100 });
-    if (!/^[a-zA-Z0-9_-]+$/.test(id)) throw publicError('معرف المنتج غير صحيح.');
-    const type = cleanText(product.type || 'movies', 'نوع المنتج', { required: true, max: 40 });
-    const allowedTypes = ['movies', 'series', 'programs', 'pcgames', 'playstation', 'component'];
-    if (!allowedTypes.includes(type)) throw publicError('نوع المنتج غير مدعوم.');
-    const stock = positiveNumber(product.stock ?? 0, 'المخزون', { min: 0, max: 1000000 });
-    if (!Number.isInteger(stock)) throw publicError('المخزون يجب أن يكون رقماً صحيحاً.');
-    const componentType = product.component_type || product.componentType || null;
-    if (componentType && !['cpu', 'motherboard', 'gpu', 'ram', 'storage', 'psu', 'case'].includes(componentType)) throw publicError('نوع قطعة الكمبيوتر غير صحيح.');
-    let specs = product.specs || {};
-    if (typeof specs !== 'object' || Array.isArray(specs) || JSON.stringify(specs).length > 10000) throw publicError('مواصفات المنتج غير صحيحة.');
-    return {
-        id,
-        type,
-        name: cleanText(product.name, 'اسم المنتج', { required: true, max: 160 }),
-        price: positiveNumber(product.price, 'السعر'),
-        brand: cleanText(product.brand, 'العلامة التجارية', { max: 100 }) || null,
-        image: cleanText(product.image, 'رابط الصورة', { max: 2000 }) || null,
-        description: cleanText(product.description, 'الوصف', { max: 3000 }) || null,
-        specs,
-        stock,
-        component_type: componentType
-    };
-}
-
-function publicSettings(settings) {
-    const fields = ['name', 'tagline', 'currency', 'phone', 'whatsapp', 'address', 'hours', 'website', 'primaryColor', 'secondaryColor', 'logoIcon', 'mainLogo', 'favicon', 'bgAnimation', 'developerName', 'developerUrl', 'copyright', 'chatbotUrl'];
-    return Object.fromEntries(fields.filter((field) => settings?.[field] !== undefined).map((field) => [field, settings[field]]));
-}
-
-function cleanSettings(settings) {
-    const clean = publicSettings(settings || {});
-    for (const field of ['name', 'tagline', 'currency', 'phone', 'whatsapp', 'address', 'hours', 'website', 'logoIcon', 'mainLogo', 'favicon', 'bgAnimation', 'developerName', 'developerUrl', 'copyright', 'chatbotUrl']) {
-        if (clean[field] !== undefined) clean[field] = cleanText(clean[field], field, { max: field === 'mainLogo' || field === 'favicon' || field === 'website' || field === 'developerUrl' ? 2000 : 180 });
-    }
-    for (const field of ['primaryColor', 'secondaryColor']) {
-        if (clean[field] !== undefined && clean[field] && !/^#[0-9a-fA-F]{6}$/.test(clean[field])) throw publicError('صيغة اللون غير صحيحة.');
-    }
-    if (clean.whatsapp) clean.whatsapp = clean.whatsapp.replace(/\D/g, '');
-    for (const field of ['website', 'developerUrl', 'mainLogo', 'favicon', 'chatbotUrl']) {
-        if (!clean[field]) continue;
-        const value = clean[field];
-        const isSafeRelativePath = /^(?:\.?\/)?[a-zA-Z0-9_./-]+(?:\?[a-zA-Z0-9_=&.-]+)?$/.test(value);
-        const isSafeHttpsUrl = /^https:\/\/[a-zA-Z0-9.-]+(?:\/[^\s]*)?$/i.test(value);
-        if (!isSafeRelativePath && !isSafeHttpsUrl) throw publicError('رابط الإعدادات يجب أن يكون HTTPS أو مساراً داخلياً آمناً.');
-    }
-    return clean;
-}
-
-function cleanItems(items) {
-    if (!Array.isArray(items) || items.length < 1 || items.length > 30) throw publicError('السلة فارغة أو تحتوي عناصر كثيرة.');
-    const merged = new Map();
-    for (const item of items) {
-        if (!item || typeof item !== 'object') throw publicError('عنصر السلة غير صحيح.');
-        const quantity = Number(item.quantity);
-        if (!Number.isInteger(quantity) || quantity < 1 || quantity > 20) throw publicError('كمية المنتج غير صحيحة.');
-        if (item.type === 'custom_build' && Array.isArray(item.components)) {
-            for (const component of item.components) {
-                const id = cleanText(component.id, 'معرف القطعة', { required: true, max: 100 });
-                merged.set(id, (merged.get(id) || 0) + quantity);
-            }
-        } else {
-            const id = cleanText(item.id, 'معرف المنتج', { required: true, max: 100 });
-            merged.set(id, (merged.get(id) || 0) + quantity);
-        }
-    }
-    if (merged.size > 30 || [...merged.values()].some((quantity) => quantity > 20)) throw publicError('كمية المنتجات غير صحيحة.');
-    return [...merged].map(([id, quantity]) => ({ id, quantity }));
-}
-
-function signSession(user, credentialId) {
-    return jwt.sign({ sub: user.id, role: user.role, username: user.username, credentialId, totpVerified: user.role === 'admin' && user.totp_enabled === true }, JWT_SECRET, {
-        algorithm: 'HS256', issuer: 'dar3a-store', audience: 'dar3a-admin', expiresIn: '8h'
-    });
-}
-
 async function requireAuth(req, res, next) {
     try {
-        const token = parseCookies(req.headers.cookie).dar3a_session;
+        const token = security.parseCookies(req.headers.cookie).dar3a_session;
         if (!token) throw publicError('تسجيل الدخول مطلوب.', 401);
         const payload = jwt.verify(token, JWT_SECRET, { algorithms: ['HS256'], issuer: 'dar3a-store', audience: 'dar3a-admin' });
         const user = await db.getUserById(payload.sub);
         if (!user || !user.is_active || user.role !== payload.role) throw publicError('الجلسة غير صالحة.', 401);
+        if (Number(payload.tv ?? 0) !== Number(user.token_version ?? 0)) throw publicError('انتهت صلاحية الجلسة. سجّل الدخول مجدداً.', 401);
         if (user.role === 'admin' && (payload.totpVerified !== true || !user.totp_enabled)) throw publicError('سجّل الدخول مجدداً بكلمة المرور ورمز تطبيق المصادقة.', 401);
         const allowedDuringPasswordChange = (req.method === 'POST' && req.path === '/api/auth/change-password') ||
             (req.method === 'GET' && req.path === '/api/auth/me');
@@ -330,8 +124,9 @@ async function requireAuth(req, res, next) {
         // Legacy password-only developer sessions must not survive this policy change.
         if (user.role === 'developer') {
             const device = payload.credentialId && await db.getWebAuthnCredential(payload.credentialId);
-            if (!isDeviceBound(device) || device.user_id !== user.id) throw publicError('سجّل الدخول بجهاز المطور المسجّل.', 401);
+            if (!security.isDeviceBound(device) || device.user_id !== user.id) throw publicError('سجّل الدخول بجهاز المطور المسجّل.', 401);
         }
+        req.credentialId = payload.credentialId;
         req.user = db.withoutSecrets ? db.withoutSecrets(user) : (() => { const { password_hash, ...safe } = user; return safe; })();
         next();
     } catch (error) {
@@ -345,16 +140,6 @@ function requireRole(...roles) {
         if (!req.user || !roles.includes(req.user.role)) return next(publicError('ليس لديك الصلاحية المطلوبة.', 403));
         next();
     };
-}
-
-function activationKey() {
-    return `DAR3A-${crypto.randomBytes(18).toString('hex').toUpperCase()}`;
-}
-function hashActivationKey(key) { return crypto.createHash('sha256').update(key).digest('hex'); }
-function oneYearFrom(date = new Date()) {
-    const result = new Date(date);
-    result.setUTCFullYear(result.getUTCFullYear() + 1);
-    return result.toISOString();
 }
 
 app.get('/api/health', (req, res) => {
@@ -379,29 +164,29 @@ app.get('/api/products', requireStoreLicense, async (req, res, next) => {
     try { res.json(await db.getProducts()); } catch (error) { next(error); }
 });
 app.get('/api/settings', requireStoreLicense, async (req, res, next) => {
-    try { res.json(publicSettings(await db.getSettings() || {})); } catch (error) { next(error); }
+    try { res.json(security.publicSettings(await db.getSettings() || {})); } catch (error) { next(error); }
 });
 app.post('/api/newsletter', requireStoreLicense, publicWriteLimiter, async (req, res, next) => {
-    try { await db.addSubscriber(cleanEmail(req.body.email)); res.status(201).json({ success: true, message: 'تم الاشتراك بنجاح.' }); } catch (error) { next(error); }
+    try { await db.addSubscriber(security.cleanEmail(req.body.email)); res.status(201).json({ success: true, message: 'تم الاشتراك بنجاح.' }); } catch (error) { next(error); }
 });
 app.post('/api/orders', requireStoreLicense, publicWriteLimiter, async (req, res, next) => {
     try {
         const order = await db.createOrder({
-            customer_name: cleanText(req.body.customer_name, 'الاسم', { required: true, max: 120 }),
-            customer_phone: cleanPhone(req.body.customer_phone),
-            customer_address: cleanText(req.body.customer_address, 'العنوان', { max: 300 }) || null,
-            notes: cleanText(req.body.notes, 'الملاحظات', { max: 1000 }) || null,
+            customer_name: security.cleanText(req.body.customer_name, 'الاسم', { required: true, max: 120 }),
+            customer_phone: security.cleanPhone(req.body.customer_phone),
+            customer_address: security.cleanText(req.body.customer_address, 'العنوان', { max: 300 }) || null,
+            notes: security.cleanText(req.body.notes, 'الملاحظات', { max: 1000 }) || null,
             payment_method: ['cash', 'bankak', 'fawry'].includes(req.body.payment_method) ? req.body.payment_method : 'cash',
-            coupon: req.body.coupon ? cleanText(req.body.coupon, 'الكوبون', { max: 40 }).toUpperCase() : null,
-            items: cleanItems(req.body.items)
+            coupon: req.body.coupon ? security.cleanText(req.body.coupon, 'الكوبون', { max: 40 }).toUpperCase() : null,
+            items: security.cleanItems(req.body.items)
         });
         res.status(201).json({ success: true, order });
     } catch (error) { next(error); }
 });
 app.post('/api/license/verify', publicWriteLimiter, async (req, res, next) => {
     try {
-        const key = cleanText(req.body.activationKey, 'مفتاح التفعيل', { required: true, max: 100 });
-        const result = await db.verifyActivation(key, cleanDomain(req.body.domain));
+        const key = security.cleanText(req.body.activationKey, 'مفتاح التفعيل', { required: true, max: 100 });
+        const result = await db.verifyActivation(key, security.cleanDomain(req.body.domain));
         res.status(result.valid ? 200 : 403).json(result);
     } catch (error) { next(error); }
 });
@@ -410,7 +195,7 @@ app.post('/api/license/verify', publicWriteLimiter, async (req, res, next) => {
 // setup uses a separate one-time grant issued by a Developer/operator.
 app.post('/api/auth/login', authLimiter, async (req, res, next) => {
     try {
-        const username = canonicalUsername(req.body.username);
+        const username = security.canonicalUsername(req.body.username);
         const password = String(req.body.password || '');
         const user = await db.getUserByUsername(username);
         const valid = user?.role === 'admin' && user.is_active && password && await bcrypt.compare(password, user.password_hash);
@@ -425,27 +210,30 @@ app.post('/api/auth/login', authLimiter, async (req, res, next) => {
 
         const token = String(req.body.code || '').replace(/\s/g, '');
         if (!/^\d{6}$/.test(token)) return res.status(401).json({ error: 'أدخل رمز التطبيق المكوّن من 6 أرقام.', totpRequired: true });
-        const secret = decryptTotpSecret(user.totp_secret);
+        const secret = security.decryptTotpSecret(user.totp_secret);
         const verified = verifySync({ token, secret });
         if (!verified.valid) return res.status(401).json({ error: 'رمز التطبيق غير صحيح أو انتهت صلاحيته.', totpRequired: true });
-        await db.updateUserLogin(user.id);
-        res.cookie('dar3a_session', signSession(user), sessionCookieOptions());
+        if (typeof verified.timeStep === 'number' && !await db.consumeTotpStep(user.id, verified.timeStep)) {
+            return res.status(401).json({ error: 'تم استخدام هذا الرمز مسبقاً. انتظر الرمز التالي وحاول مجدداً.', totpRequired: true });
+        }
+        if (typeof verified.timeStep !== 'number') await db.updateUserLogin(user.id);
+        res.cookie('dar3a_session', security.signSession(user), security.sessionCookieOptions(production));
         res.json({ success: true, user: db.withoutSecrets ? db.withoutSecrets(user) : { id: user.id, username: user.username, role: user.role, display_name: user.display_name } });
     } catch (error) { next(error); }
 });
 
 app.post('/api/auth/totp/setup', authLimiter, async (req, res, next) => {
     try {
-        const username = canonicalUsername(req.body.username);
+        const username = security.canonicalUsername(req.body.username);
         const enrollmentCode = String(req.body.enrollmentCode || '');
         if (!/^[a-f0-9]{64}$/.test(enrollmentCode)) throw publicError('رمز الإعداد غير صالح أو منتهي.', 401);
         const user = await db.getUserByUsername(username);
         if (!user?.is_active || user.role !== 'admin' || user.totp_enabled ||
-            !await db.checkEnrollment(user.id, enrollmentDigest(enrollmentCode))) {
+            !await db.checkEnrollment(user.id, security.enrollmentDigest(enrollmentCode))) {
             throw publicError('رمز الإعداد غير صالح أو منتهي، أو أن المصادقة مفعّلة بالفعل.', 401);
         }
-        const pending = user.totp_pending_secret ? decryptTotpSecret(user.totp_pending_secret) : generateSecret();
-        if (!user.totp_pending_secret) await db.updateUser(user.id, { totp_pending_secret: encryptTotpSecret(pending) });
+        const pending = user.totp_pending_secret ? security.decryptTotpSecret(user.totp_pending_secret) : generateSecret();
+        if (!user.totp_pending_secret) await db.updateUser(user.id, { totp_pending_secret: security.encryptTotpSecret(pending) });
         const uri = generateURI({ issuer: 'Dar3a Store', label: `${user.display_name} (${user.username})`, secret: pending });
         res.set('Cache-Control', 'no-store');
         res.json({ success: true, qrCode: await QRCode.toDataURL(uri), manualKey: pending });
@@ -454,28 +242,25 @@ app.post('/api/auth/totp/setup', authLimiter, async (req, res, next) => {
 
 app.post('/api/auth/totp/confirm', authLimiter, async (req, res, next) => {
     try {
-        const username = canonicalUsername(req.body.username);
+        const username = security.canonicalUsername(req.body.username);
         const enrollmentCode = String(req.body.enrollmentCode || '');
         const token = String(req.body.code || '').replace(/\s/g, '');
         const user = await db.getUserByUsername(username);
         if (!user?.is_active || user.role !== 'admin' || user.totp_enabled || !user.totp_pending_secret ||
-            !/^[a-f0-9]{64}$/.test(enrollmentCode) || !await db.checkEnrollment(user.id, enrollmentDigest(enrollmentCode))) {
+            !/^[a-f0-9]{64}$/.test(enrollmentCode) || !await db.checkEnrollment(user.id, security.enrollmentDigest(enrollmentCode))) {
             throw publicError('تعذر تأكيد الإعداد. أعد طلب رمز إعداد جديد من المطور.', 401);
         }
-        const secret = decryptTotpSecret(user.totp_pending_secret);
+        const secret = security.decryptTotpSecret(user.totp_pending_secret);
         const verified = /^\d{6}$/.test(token) ? verifySync({ token, secret }) : { valid: false };
         if (!verified.valid) throw publicError('الرمز غير صحيح. تأكد من وقت الهاتف وحاول بالرمز الحالي.', 401);
         await db.updateUser(user.id, {
-            totp_secret: encryptTotpSecret(secret), totp_pending_secret: null,
+            totp_secret: security.encryptTotpSecret(secret), totp_pending_secret: null,
             totp_enabled: true
         });
-        await db.checkEnrollment(user.id, enrollmentDigest(enrollmentCode), true);
+        await db.checkEnrollment(user.id, security.enrollmentDigest(enrollmentCode), true);
         res.json({ success: true, message: 'تم تفعيل التطبيق. سجّل الدخول الآن بكلمة المرور ورمز المصادقة.' });
     } catch (error) { next(error); }
 });
-function isDeviceBound(credential) {
-    return credential?.device_type === 'singleDevice' && credential.backed_up === false;
-}
 
 // A provisioning code can authorize registration, never a dashboard session.
 async function authorizeRegistration(req, res, next) {
@@ -484,8 +269,8 @@ async function authorizeRegistration(req, res, next) {
         const code = req.body.enrollmentCode;
         const invalid = () => publicError('رمز إعداد الجهاز غير صالح أو منتهي.', 401);
         if (typeof code !== 'string' || !/^[a-f0-9]{64}$/.test(code)) throw invalid();
-        const user = await db.getUserByUsername(canonicalUsername(req.body.username));
-        const digest = crypto.createHash('sha256').update(code).digest('hex');
+        const user = await db.getUserByUsername(security.canonicalUsername(req.body.username));
+        const digest = security.enrollmentDigest(code);
         if (!user?.is_active || user.role !== 'developer' || !await db.checkEnrollment(user.id, digest)) throw invalid();
         req.enrollmentHash = digest;
         req.user = user;
@@ -497,7 +282,7 @@ async function authorizeRegistration(req, res, next) {
 // Developer accounts can register and use a biometric credential.
 app.post('/api/auth/webauthn/register/options', authLimiter, authorizeRegistration, requireRole('developer'), async (req, res, next) => {
     try {
-        const config = getWebAuthnConfig(req);
+        const config = security.getWebAuthnConfig(req, production);
         const credentials = await db.listWebAuthnCredentials(req.user.id);
         const options = await generateRegistrationOptions({
             rpName: config.rpName,
@@ -510,21 +295,20 @@ app.post('/api/auth/webauthn/register/options', authLimiter, authorizeRegistrati
             excludeCredentials: credentials.map((credential) => ({ id: credential.credential_id, transports: credential.transports || [] })),
             authenticatorSelection: {
                 authenticatorAttachment: 'platform',
-                // Login supplies allowCredentials; a discoverable (often synced) key isn't needed.
                 residentKey: 'discouraged',
                 userVerification: 'required'
             }
         });
-        createWebAuthnChallenge(res, req.enrollmentHash || 'register', req.user.id, options.challenge);
+        security.createWebAuthnChallenge(res, req.enrollmentHash || 'register', req.user.id, options.challenge, production);
         res.json(options);
     } catch (error) { next(error); }
 });
 app.post('/api/auth/webauthn/register/verify', authLimiter, authorizeRegistration, requireRole('developer'), async (req, res, next) => {
     try {
-        const ceremony = readWebAuthnChallenge(req, req.enrollmentHash || 'register');
-        clearWebAuthnChallenge(res);
+        const ceremony = security.readWebAuthnChallenge(req, req.enrollmentHash || 'register');
+        security.clearWebAuthnChallenge(res, production);
         if (ceremony.userId !== req.user.id) throw publicError('جلسة البصمة لا تخص هذا الحساب.', 403);
-        const config = getWebAuthnConfig(req);
+        const config = security.getWebAuthnConfig(req, production);
         let verification;
         try {
             verification = await verifyRegistrationResponse({
@@ -534,7 +318,7 @@ app.post('/api/auth/webauthn/register/verify', authLimiter, authorizeRegistratio
                 expectedRPID: config.rpID,
                 requireUserVerification: true
             });
-        } catch (error) {
+        } catch {
             throw publicError('تعذر التحقق من بصمة الجهاز.', 400);
         }
         if (!verification.verified || !verification.registrationInfo) throw publicError('تعذر التحقق من بصمة الجهاز.', 400);
@@ -549,18 +333,18 @@ app.post('/api/auth/webauthn/register/verify', authLimiter, authorizeRegistratio
             transports: Array.isArray(req.body.response?.response?.transports) ? req.body.response.response.transports : [],
             device_type: credentialDeviceType,
             backed_up: credentialBackedUp,
-            name: cleanText(req.body.name || 'بصمة هذا الجهاز', 'اسم الجهاز', { max: 80 }) || 'بصمة هذا الجهاز'
+            name: security.cleanText(req.body.name || 'بصمة هذا الجهاز', 'اسم الجهاز', { max: 80 }) || 'بصمة هذا الجهاز'
         });
         res.status(201).json({ success: true, credential: saved });
     } catch (error) { next(error); }
 });
 app.post('/api/auth/webauthn/authenticate/options', authLimiter, async (req, res, next) => {
     try {
-        const username = canonicalUsername(req.body.username);
+        const username = security.canonicalUsername(req.body.username);
         const user = await db.getUserByUsername(username);
         if (!user || !user.is_active || user.role !== 'developer') throw publicError('بيانات دخول البصمة غير متاحة لهذا الحساب.', 401);
-        const config = getWebAuthnConfig(req);
-        const credentials = (await db.listWebAuthnCredentials(user.id)).filter(isDeviceBound);
+        const config = security.getWebAuthnConfig(req, production);
+        const credentials = (await db.listWebAuthnCredentials(user.id)).filter(security.isDeviceBound);
         if (!credentials.length) throw publicError('لا يوجد مفتاح مرتبط بجهاز لهذا الحساب. استخدم رمز الإعداد من بوابة المطور.', 401);
         const options = await generateAuthenticationOptions({
             rpID: config.rpID,
@@ -568,20 +352,20 @@ app.post('/api/auth/webauthn/authenticate/options', authLimiter, async (req, res
             userVerification: 'required',
             allowCredentials: credentials.map((credential) => ({ id: credential.credential_id, transports: credential.transports || [] }))
         });
-        createWebAuthnChallenge(res, 'authenticate', user.id, options.challenge);
+        security.createWebAuthnChallenge(res, 'authenticate', user.id, options.challenge, production);
         res.json(options);
     } catch (error) { next(error); }
 });
 app.post('/api/auth/webauthn/authenticate/verify', authLimiter, async (req, res, next) => {
     try {
-        const ceremony = readWebAuthnChallenge(req, 'authenticate');
-        clearWebAuthnChallenge(res);
-        const credentialId = cleanText(req.body.response?.id, 'معرف البصمة', { required: true, max: 2048 });
+        const ceremony = security.readWebAuthnChallenge(req, 'authenticate');
+        security.clearWebAuthnChallenge(res, production);
+        const credentialId = security.cleanText(req.body.response?.id, 'معرف البصمة', { required: true, max: 2048 });
         const credential = await db.getWebAuthnCredential(credentialId);
-        if (!isDeviceBound(credential) || credential.user_id !== ceremony.userId) throw publicError('بصمة الجهاز غير معروفة.', 401);
+        if (!security.isDeviceBound(credential) || credential.user_id !== ceremony.userId) throw publicError('بصمة الجهاز غير معروفة.', 401);
         const user = await db.getUserById(ceremony.userId);
         if (!user || !user.is_active || user.role !== 'developer') throw publicError('الحساب غير متاح لدخول البصمة.', 401);
-        const config = getWebAuthnConfig(req);
+        const config = security.getWebAuthnConfig(req, production);
         let verification;
         try {
             verification = await verifyAuthenticationResponse({
@@ -597,12 +381,12 @@ app.post('/api/auth/webauthn/authenticate/verify', authLimiter, async (req, res,
                 },
                 requireUserVerification: true
             });
-        } catch (error) {
+        } catch {
             throw publicError('تعذر التحقق من بصمة الجهاز.', 401);
         }
         if (!verification.verified || verification.authenticationInfo.credentialDeviceType !== 'singleDevice' || verification.authenticationInfo.credentialBackedUp) throw publicError('تعذر التحقق من بصمة الجهاز.', 401);
         await db.updateWebAuthnCredential(credential.credential_id, verification.authenticationInfo.newCounter);
-        res.cookie('dar3a_session', signSession(user, credentialId), sessionCookieOptions());
+        res.cookie('dar3a_session', security.signSession(user, credentialId), security.sessionCookieOptions(production));
         res.json({ success: true, user: db.withoutSecrets ? db.withoutSecrets(user) : { id: user.id, username: user.username, role: user.role, display_name: user.display_name } });
     } catch (error) { next(error); }
 });
@@ -611,7 +395,7 @@ app.get('/api/auth/webauthn/credentials', requireAuth, requireRole('developer'),
 });
 app.delete('/api/auth/webauthn/credentials/:credentialId', requireAuth, requireRole('developer'), async (req, res, next) => {
     try {
-        await db.deleteWebAuthnCredential(req.user.id, cleanText(req.params.credentialId, 'معرف البصمة', { required: true, max: 2048 }));
+        await db.deleteWebAuthnCredential(req.user.id, security.cleanText(req.params.credentialId, 'معرف البصمة', { required: true, max: 2048 }));
         res.json({ success: true });
     } catch (error) { next(error); }
 });
@@ -619,7 +403,7 @@ app.delete('/api/auth/webauthn/credentials/:credentialId', requireAuth, requireR
 app.post('/api/auth/change-password', requireAuth, async (req, res, next) => {
     try {
         const currentPassword = String(req.body.currentPassword || '');
-        const newPassword = validPassword(req.body.newPassword);
+        const newPassword = security.validPassword(req.body.newPassword);
         const user = await db.getUserById(req.user.id);
         if (!user || !await bcrypt.compare(currentPassword, user.password_hash)) {
             throw publicError('كلمة المرور الحالية غير صحيحة.', 401);
@@ -628,8 +412,12 @@ app.post('/api/auth/change-password', requireAuth, async (req, res, next) => {
             throw publicError('اختر كلمة مرور جديدة مختلفة عن الحالية.');
         }
         const updated = await db.updateUser(req.user.id, {
-            password_hash: await bcrypt.hash(newPassword, 12), must_change_password: false
+            password_hash: await bcrypt.hash(newPassword, 12),
+            must_change_password: false,
+            token_version: Number(user.token_version || 0) + 1
         });
+        const refreshed = await db.getUserById(req.user.id);
+        if (refreshed) res.cookie('dar3a_session', security.signSession(refreshed, req.credentialId), security.sessionCookieOptions(production));
         res.json({ success: true, user: updated, message: 'تم تغيير كلمة المرور بنجاح.' });
     } catch (error) { next(error); }
 });
@@ -643,19 +431,40 @@ app.get('/api/auth/me', requireAuth, (req, res) => res.json({ user: req.user }))
 app.get('/api/dashboard', requireAuth, requireRole('developer', 'admin'), async (req, res, next) => {
     try { res.json(await db.getDashboardStats()); } catch (error) { next(error); }
 });
+app.post('/api/uploads/image', requireAuth, requireRole('developer', 'admin'), uploadJsonParser, async (req, res, next) => {
+    try {
+        const file = security.parseImageUpload(req.body?.dataUrl);
+        const uploaded = await db.uploadProductImage(file);
+        res.status(201).json({ success: true, ...uploaded });
+    } catch (error) { next(error); }
+});
 app.post('/api/products', requireAuth, requireRole('developer', 'admin'), async (req, res, next) => {
     try {
         if (!Array.isArray(req.body.products) || req.body.products.length > 1000) throw publicError('قائمة المنتجات غير صحيحة.');
-        const products = req.body.products.map(cleanProduct);
+        const products = req.body.products.map(security.cleanProduct);
         if (new Set(products.map((product) => product.id)).size !== products.length) throw publicError('معرفات المنتجات يجب أن تكون فريدة.');
         await db.replaceAllProducts(products);
+        res.json({ success: true });
+    } catch (error) { next(error); }
+});
+app.put('/api/products/:id', requireAuth, requireRole('developer', 'admin'), async (req, res, next) => {
+    try {
+        const product = security.cleanProduct({ ...(req.body?.product || req.body), id: req.params.id });
+        res.json({ success: true, product: await db.upsertProduct(product) });
+    } catch (error) { next(error); }
+});
+app.delete('/api/products/:id', requireAuth, requireRole('developer', 'admin'), async (req, res, next) => {
+    try {
+        const id = security.cleanText(req.params.id, 'معرف المنتج', { required: true, max: 100 });
+        if (!/^[a-zA-Z0-9_-]+$/.test(id)) throw publicError('معرف المنتج غير صحيح.');
+        await db.deleteProduct(id);
         res.json({ success: true });
     } catch (error) { next(error); }
 });
 app.post('/api/settings', requireAuth, requireRole('developer', 'admin'), async (req, res, next) => {
     try {
         const current = await db.getSettings() || {};
-        await db.saveSettings({ ...current, ...cleanSettings(req.body) });
+        await db.saveSettings({ ...current, ...security.cleanSettings(req.body) });
         res.json({ success: true });
     } catch (error) { next(error); }
 });
@@ -665,10 +474,10 @@ app.get('/api/coupons', requireAuth, requireRole('developer', 'admin'), async (r
 app.post('/api/coupons', requireAuth, requireRole('developer', 'admin'), async (req, res, next) => {
     try {
         const coupon = {
-            code: cleanText(req.body.coupon?.code ?? req.body.code, 'الكود', { required: true, max: 40 }).toUpperCase(),
+            code: security.cleanText(req.body.coupon?.code ?? req.body.code, 'الكود', { required: true, max: 40 }).toUpperCase(),
             type: ['percent', 'fixed'].includes(req.body.coupon?.type ?? req.body.type) ? (req.body.coupon?.type ?? req.body.type) : 'percent',
-            discount: positiveNumber(req.body.coupon?.discount ?? req.body.discount, 'قيمة الخصم', { min: 0.01 }),
-            min_order: positiveNumber(req.body.coupon?.min_order ?? req.body.coupon?.minOrder ?? req.body.min_order ?? 0, 'الحد الأدنى'),
+            discount: security.positiveNumber(req.body.coupon?.discount ?? req.body.discount, 'قيمة الخصم', { min: 0.01 }),
+            min_order: security.positiveNumber(req.body.coupon?.min_order ?? req.body.coupon?.minOrder ?? req.body.min_order ?? 0, 'الحد الأدنى'),
             active: (req.body.coupon?.active ?? req.body.active) !== false,
             expires_at: req.body.coupon?.expires_at ?? req.body.expires_at ?? null
         };
@@ -677,14 +486,14 @@ app.post('/api/coupons', requireAuth, requireRole('developer', 'admin'), async (
     } catch (error) { next(error); }
 });
 app.delete('/api/coupons', requireAuth, requireRole('developer', 'admin'), async (req, res, next) => {
-    try { await db.deleteCoupon(cleanText(req.body.couponCode, 'كود الكوبون', { required: true, max: 40 })); res.json({ success: true }); } catch (error) { next(error); }
+    try { await db.deleteCoupon(security.cleanText(req.body.couponCode, 'كود الكوبون', { required: true, max: 40 })); res.json({ success: true }); } catch (error) { next(error); }
 });
 app.get('/api/orders', requireAuth, requireRole('developer', 'admin'), async (req, res, next) => {
     try { res.json(await db.getOrders()); } catch (error) { next(error); }
 });
 app.patch('/api/orders/:id/status', requireAuth, requireRole('developer', 'admin'), async (req, res, next) => {
     try {
-        const status = cleanText(req.body.status, 'حالة الطلب', { required: true, max: 20 });
+        const status = security.cleanText(req.body.status, 'حالة الطلب', { required: true, max: 20 });
         if (!['new', 'confirmed', 'delivered', 'cancelled'].includes(status)) throw publicError('حالة الطلب غير صحيحة.');
         res.json({ success: true, order: await db.updateOrderStatus(req.params.id, status) });
     } catch (error) { next(error); }
@@ -693,17 +502,22 @@ app.get('/api/newsletter', requireAuth, requireRole('developer', 'admin'), async
     try { res.json(await db.getSubscribers()); } catch (error) { next(error); }
 });
 app.delete('/api/newsletter', requireAuth, requireRole('developer', 'admin'), async (req, res, next) => {
-    try { await db.deleteSubscriber(req.body.email === 'all' ? 'all' : cleanEmail(req.body.email)); res.json({ success: true }); } catch (error) { next(error); }
+    try { await db.deleteSubscriber(req.body.email === 'all' ? 'all' : security.cleanEmail(req.body.email)); res.json({ success: true }); } catch (error) { next(error); }
 });
 app.get('/api/users', requireAuth, requireRole('developer'), async (req, res, next) => {
     try { res.json(await db.listUsers()); } catch (error) { next(error); }
 });
 app.post('/api/users', requireAuth, requireRole('developer'), async (req, res, next) => {
     try {
-        const role = cleanText(req.body.role, 'الدور', { required: true, max: 20 });
+        const role = security.cleanText(req.body.role, 'الدور', { required: true, max: 20 });
         if (!['developer', 'admin'].includes(role)) throw publicError('الدور غير صحيح.');
-        const password = validPassword(req.body.password);
-        const user = await db.createUser({ username: canonicalUsername(req.body.username), display_name: cleanText(req.body.display_name, 'الاسم الظاهر', { required: true, max: 100 }), role, password_hash: await bcrypt.hash(password, 12) });
+        const password = security.validPassword(req.body.password);
+        const user = await db.createUser({
+            username: security.canonicalUsername(req.body.username),
+            display_name: security.cleanText(req.body.display_name, 'الاسم الظاهر', { required: true, max: 100 }),
+            role,
+            password_hash: await bcrypt.hash(password, 12)
+        });
         const enrollmentCode = role === 'admin' ? await createEnrollmentCode(user.id) : undefined;
         res.status(201).json({ success: true, user, enrollmentCode });
     } catch (error) { next(error); }
@@ -711,20 +525,33 @@ app.post('/api/users', requireAuth, requireRole('developer'), async (req, res, n
 app.patch('/api/users/:id', requireAuth, requireRole('developer'), async (req, res, next) => {
     try {
         if (req.params.id === req.user.id && (req.body.is_active === false || (req.body.role && req.body.role !== 'developer'))) throw publicError('لا يمكنك تعطيل أو خفض صلاحيات حساب المطور الحالي.');
+        const target = await db.getUserById(req.params.id);
+        if (!target) throw publicError('المستخدم غير موجود.', 404);
         const changes = {};
+        let revokeSessions = false;
         if (req.body.resetTotp === true) {
             changes.totp_secret = null;
             changes.totp_pending_secret = null;
             changes.totp_enabled = false;
+            changes.totp_last_step = null;
+            revokeSessions = true;
         }
-        if (req.body.display_name !== undefined) changes.display_name = cleanText(req.body.display_name, 'الاسم الظاهر', { required: true, max: 100 });
-        if (req.body.is_active !== undefined) changes.is_active = Boolean(req.body.is_active);
+        if (req.body.display_name !== undefined) changes.display_name = security.cleanText(req.body.display_name, 'الاسم الظاهر', { required: true, max: 100 });
+        if (req.body.is_active !== undefined) {
+            changes.is_active = Boolean(req.body.is_active);
+            if (!changes.is_active) revokeSessions = true;
+        }
         if (req.body.role !== undefined) {
             if (!['developer', 'admin'].includes(req.body.role)) throw publicError('الدور غير صحيح.');
             changes.role = req.body.role;
+            if (changes.role !== target.role) revokeSessions = true;
         }
-        if (req.body.password !== undefined) changes.password_hash = await bcrypt.hash(validPassword(req.body.password), 12);
+        if (req.body.password !== undefined) {
+            changes.password_hash = await bcrypt.hash(security.validPassword(req.body.password), 12);
+            revokeSessions = true;
+        }
         if (!Object.keys(changes).length) throw publicError('لا توجد تعديلات للحفظ.');
+        if (revokeSessions) changes.token_version = Number(target.token_version || 0) + 1;
         const user = await db.updateUser(req.params.id, changes);
         const enrollmentCode = req.body.resetTotp === true && user.role === 'admin'
             ? await createEnrollmentCode(user.id)
@@ -740,12 +567,12 @@ app.get('/api/developer/subscriptions', requireAuth, requireRole('developer'), a
 app.post('/api/developer/subscriptions', requireAuth, requireRole('developer'), async (req, res, next) => {
     try {
         const subscription = await db.createSubscription({
-            client_name: cleanText(req.body.client_name, 'اسم العميل', { required: true, max: 160 }),
-            contact_name: cleanText(req.body.contact_name, 'اسم جهة الاتصال', { max: 160 }) || null,
-            contact_email: req.body.contact_email ? cleanEmail(req.body.contact_email) : null,
-            contact_phone: req.body.contact_phone ? cleanPhone(req.body.contact_phone) : null,
-            domain: cleanDomain(req.body.domain),
-            plan: 'annual', status: 'pending', notes: cleanText(req.body.notes, 'الملاحظات', { max: 2000 }) || null,
+            client_name: security.cleanText(req.body.client_name, 'اسم العميل', { required: true, max: 160 }),
+            contact_name: security.cleanText(req.body.contact_name, 'اسم جهة الاتصال', { max: 160 }) || null,
+            contact_email: req.body.contact_email ? security.cleanEmail(req.body.contact_email) : null,
+            contact_phone: req.body.contact_phone ? security.cleanPhone(req.body.contact_phone) : null,
+            domain: security.cleanDomain(req.body.domain),
+            plan: 'annual', status: 'pending', notes: security.cleanText(req.body.notes, 'الملاحظات', { max: 2000 }) || null,
             starts_at: null, expires_at: null, activation_key_hash: null
         });
         await db.addSubscriptionEvent(subscription.id, 'created', req.user.id, { domain: subscription.domain });
@@ -754,18 +581,18 @@ app.post('/api/developer/subscriptions', requireAuth, requireRole('developer'), 
 });
 app.post('/api/developer/subscriptions/:id/action', requireAuth, requireRole('developer'), async (req, res, next) => {
     try {
-        const action = cleanText(req.body.action, 'الإجراء', { required: true, max: 20 });
+        const action = security.cleanText(req.body.action, 'الإجراء', { required: true, max: 20 });
         const subscription = await db.getSubscription(req.params.id);
         if (!subscription) throw publicError('الاشتراك غير موجود.', 404);
         let changes;
         let key;
         if (action === 'activate') {
-            key = activationKey();
-            changes = { status: 'active', starts_at: new Date().toISOString(), expires_at: oneYearFrom(), activation_key_hash: hashActivationKey(key), activation_count: 0, last_activated_at: null };
+            key = security.activationKey();
+            changes = { status: 'active', starts_at: new Date().toISOString(), expires_at: security.oneYearFrom(), activation_key_hash: security.hashActivationKey(key), activation_count: 0, last_activated_at: null };
         } else if (action === 'renew') {
             const base = subscription.expires_at && new Date(subscription.expires_at) > new Date() ? new Date(subscription.expires_at) : new Date();
-            changes = { status: 'active', starts_at: subscription.starts_at || new Date().toISOString(), expires_at: oneYearFrom(base) };
-            if (!subscription.activation_key_hash) { key = activationKey(); changes.activation_key_hash = hashActivationKey(key); }
+            changes = { status: 'active', starts_at: subscription.starts_at || new Date().toISOString(), expires_at: security.oneYearFrom(base) };
+            if (!subscription.activation_key_hash) { key = security.activationKey(); changes.activation_key_hash = security.hashActivationKey(key); }
         } else if (action === 'suspend') {
             changes = { status: 'suspended' };
         } else if (action === 'revoke') {
